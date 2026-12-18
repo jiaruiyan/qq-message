@@ -2,13 +2,16 @@
 
 基于 Spring Boot 4 + Vue 3 的 CS2 服务器地图监控与 QQ 群定时推送平台。Docker 镜像采用前后端一体化构建，启动容器后直接访问 `8080` 端口即可使用管理后台与全部后端接口，无需额外配置 Nginx。
 
-## 一、数据库准备
+## 一、数据库准备（支持内置 MySQL 与外部 MySQL）
 
-本项目已接入 **Flyway** 自动数据库迁移，**无需手动执行建表 SQL**：
+Docker 镜像已内置 **最新版 MySQL（`mysql:latest`）** 与 **Flyway** 自动迁移，支持两种运行模式：
 
-1. 只需在 MySQL 8 中创建一个空数据库（例如 `qq_message`，字符集 `utf8mb4`）。
-2. 启动应用（或 Docker 容器）时，Flyway 会自动执行 [V0.0.1__init.sql](src/main/resources/db/migration/V0.0.1__init.sql) 完成全部 6 张表（`user`、`bot_config`、`bot_group`、`map_info`、`task`、`task_push_state`）的创建，并写入 `flyway_schema_history` 版本记录。
-3. 后续新增表结构变更只需在 `src/main/resources/db/migration/` 下按版本号递增脚本（如 `V0.0.2__xxx.sql`）即可自动升级。
+1. **内置 MySQL 模式（默认，推荐快速部署）**
+   - **不配置 `DB_URL` 环境变量**时，容器启动会自动拉起内置 MySQL、创建 `qq_message` 数据库，并由 Flyway 自动执行建表及初始化默认管理员账号。
+   - 务必通过 `-v 宿主机目录:/var/lib/mysql` 将数据库数据目录映射出来持久化，避免容器重建后数据丢失。
+2. **外部 MySQL 模式**
+   - 当环境变量中配置了 **`DB_URL`** 时，容器**不会启动内置 MySQL**，而是直接连接你指定的外部 MySQL 8+ 数据库。
+   - 你只需提前在外部 MySQL 中创建一个空库（例如 `qq_message`，字符集 `utf8mb4`），启动应用时 Flyway 会自动完成建表与升级，并写入 `flyway_schema_history` 版本记录。
 
 > QQ 机器人的 `AppId` 与 `AppSecret` 在登录网页端后于「机器人配置」页面录入即可，无需通过环境变量配置，申请入口：[QQ 开放平台](https://q.qq.com/)。
 
@@ -18,7 +21,27 @@
 
 ### 方式 1：`docker run` 启动
 
-先拉取镜像（或本地构建 `docker build -t qq-message:latest .`），再挂载日志目录并传入环境变量启动：
+先拉取镜像（或本地构建 `docker build -t qq-message:latest .`），再挂载日志与 MySQL 数据目录并传入环境变量启动。
+
+**使用内置 MySQL（不传 `DB_URL`，映射 `/var/lib/mysql`）：**
+
+```bash
+docker run -d \
+  --name qq-message \
+  --restart unless-stopped \
+  -p 8080:8080 \
+  -v $(pwd)/logs:/app/logs \
+  -v $(pwd)/mysql:/var/lib/mysql \
+  -e STEAM_API_KEY="你的SteamApiKey" \
+  -e COS_BUCKET="你的存储桶名称" \
+  -e COS_REGION="ap-beijing" \
+  -e COS_SECRET_ID="你的腾讯云SecretId" \
+  -e COS_SECRET_KEY="你的腾讯云SecretKey" \
+  -e COS_BASE_URL="https://你的图片访问域名" \
+  你的DockerHub用户名/qq-message:latest
+```
+
+**使用外部 MySQL（配置 `DB_URL` 后不会启动内置 MySQL）：**
 
 ```bash
 docker run -d \
@@ -50,11 +73,13 @@ services:
       - "8080:8080"
     volumes:
       - ./logs:/app/logs
+      - ./mysql:/var/lib/mysql
     environment:
       TZ: Asia/Shanghai
-      DB_URL: "jdbc:mysql://你的数据库IP:3306/qq_message?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&nullCatalogMeansCurrent=true"
-      DB_USERNAME: "root"
-      DB_PASSWORD: "你的数据库密码"
+      # 不配置 DB_URL 时自动启动并使用内置 MySQL；配置 DB_URL 后则连接外部数据库且不启动内置 MySQL
+      # DB_URL: "jdbc:mysql://你的数据库IP:3306/qq_message?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&nullCatalogMeansCurrent=true"
+      # DB_USERNAME: "root"
+      # DB_PASSWORD: "你的数据库密码"
       STEAM_API_KEY: "你的SteamApiKey"
       COS_BUCKET: "你的存储桶名称"
       COS_REGION: "ap-beijing"
@@ -78,13 +103,13 @@ docker compose logs -f
 
 ## 三、环境变量说明
 
-### 1. 数据库配置（必填）
+### 1. 数据库配置（使用外部数据库时填写，不填则自动使用内置 MySQL）
 
 | 变量名 | 是否必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `DB_URL` | 是 | `jdbc:mysql://localhost:3306/qq_message?...` | MySQL 8 JDBC 连接串（容器内不要填 `localhost`，应填宿主机/数据库内网 IP 或容器服务名） |
-| `DB_USERNAME` | 是 | `root` | 数据库用户名 |
-| `DB_PASSWORD` | 是 | 空 | 数据库密码 |
+| `DB_URL` | 否 | 空（自动使用内置 MySQL） | 外部 MySQL JDBC 连接串。配置后容器将**不会启动内置 MySQL**；未配置时自动启动内置 MySQL 并持久化到 `/var/lib/mysql` |
+| `DB_USERNAME` | 否 | `root` | 数据库用户名 |
+| `DB_PASSWORD` | 否 | 空 | 数据库密码（内置 MySQL 首次初始化时若配置了此值，会同步设为内置 `root` 密码） |
 
 ### 2. Steam Web API 配置（定时查服必填）
 

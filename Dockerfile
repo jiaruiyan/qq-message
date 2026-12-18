@@ -25,10 +25,12 @@ COPY --from=frontend-builder /frontend/dist ./src/main/resources/static
 RUN mvn -B clean package -DskipTests
 
 # ========================
-# 阶段 3：JRE 21 精简运行镜像
+# 阶段 3：内置最新 MySQL + JRE 21 运行镜像
 # ========================
-FROM eclipse-temurin:21-jre
+FROM mysql:latest
 WORKDIR /app
+
+RUN microdnf install -y java-21-openjdk-headless && microdnf clean all
 
 ENV TZ=Asia/Shanghai \
     JAVA_OPTS="" \
@@ -39,12 +41,15 @@ ENV TZ=Asia/Shanghai \
     COS_KEY_PREFIX="qq-message" \
     COS_UPLOAD_EXPIRE_SECONDS="600"
 
-# 单独创建 logs 目录，便于宿主机挂载持久化日志
-RUN mkdir -p /app/logs
-VOLUME ["/app/logs"]
+# 单独创建 logs 目录，便于宿主机挂载持久化日志；内置 MySQL 数据目录为 /var/lib/mysql
+RUN mkdir -p /app/logs /var/lib/mysql /var/run/mysqld
+VOLUME ["/app/logs", "/var/lib/mysql"]
 
 COPY --from=builder /build/target/*.jar /app/app.jar
+COPY docker-entrypoint.sh /app/docker-entrypoint.sh
+RUN sed -i 's/\r$//' /app/docker-entrypoint.sh && chmod +x /app/docker-entrypoint.sh
 
 EXPOSE 8080
 
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar /app/app.jar"]
+ENTRYPOINT ["/app/docker-entrypoint.sh"]
+CMD []
