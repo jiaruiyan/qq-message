@@ -2,6 +2,7 @@ package cn.qiufengluoyue.controller;
 
 import cn.dev33.satoken.stp.StpUtil;
 import cn.qiufengluoyue.common.Result;
+import cn.qiufengluoyue.dto.ChangePasswordRequest;
 import cn.qiufengluoyue.dto.LoginRequest;
 import cn.qiufengluoyue.dto.RegisterRequest;
 import cn.qiufengluoyue.service.AuthService;
@@ -52,6 +53,15 @@ public class AuthController {
     @GetMapping("/me")
     public Result<LoginUserVO> me() {
         return Result.ok(authService.currentUser());
+    }
+
+    /**
+     * 修改当前登录用户密码
+     */
+    @PostMapping("/change-password")
+    public Result<Void> changePassword(@RequestBody ChangePasswordRequest request) {
+        authService.changePassword(request);
+        return Result.ok();
     }
 
     /**

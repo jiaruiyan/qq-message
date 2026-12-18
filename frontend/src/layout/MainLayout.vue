@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import type { FormInstance, FormRules } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { AlarmClock, ArrowDown, ChatDotRound, Cpu, House, MapLocation, Monitor, SwitchButton } from '@element-plus/icons-vue'
+import { AlarmClock, ArrowDown, ChatDotRound, Cpu, House, Lock, MapLocation, Monitor, SwitchButton } from '@element-plus/icons-vue'
 import { authApi, type UserInfo } from '@/api/common/auth'
 import { useTokenStore } from '@/store/token'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -95,6 +96,70 @@ async function logout() {
     loggingOut = false
   }
 }
+
+const passwordDialogVisible = ref(false)
+const passwordSubmitting = ref(false)
+const passwordFormRef = ref<FormInstance>()
+const passwordForm = reactive({
+  oldPassword: '',
+  newPassword: '',
+  confirmPassword: '',
+})
+
+const passwordRules: FormRules = {
+  oldPassword: [{ required: true, message: '请输入原密码', trigger: 'blur' }],
+  newPassword: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    { min: 8, message: '新密码长度不能少于 8 位', trigger: 'blur' },
+  ],
+  confirmPassword: [
+    { required: true, message: '请再次输入新密码', trigger: 'blur' },
+    {
+      validator: (_rule, value: string, callback) => {
+        if (value !== passwordForm.newPassword) {
+          callback(new Error('两次输入的新密码不一致'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur',
+    },
+  ],
+}
+
+function handleUserCommand(command: string) {
+  if (command === 'changePassword') {
+    passwordDialogVisible.value = true
+    return
+  }
+  if (command === 'logout') {
+    void logout()
+  }
+}
+
+function resetPasswordForm() {
+  passwordFormRef.value?.resetFields()
+  passwordForm.oldPassword = ''
+  passwordForm.newPassword = ''
+  passwordForm.confirmPassword = ''
+}
+
+async function submitPasswordChange() {
+  const valid = await passwordFormRef.value?.validate().catch(() => false)
+  if (!valid) return
+
+  passwordSubmitting.value = true
+  try {
+    await authApi.changePassword({
+      oldPassword: passwordForm.oldPassword,
+      newPassword: passwordForm.newPassword,
+    })
+    ElMessage.success('密码修改成功')
+    passwordDialogVisible.value = false
+  } finally {
+    passwordSubmitting.value = false
+  }
+}
 </script>
 
 <template>
@@ -107,7 +172,7 @@ async function logout() {
           <span>QQ Message</span>
         </div>
 
-        <el-dropdown v-if="user" trigger="click" @command="logout">
+        <el-dropdown v-if="user" trigger="click" @command="handleUserCommand">
           <div class="layout__user">
             <UserAvatar :name="user.name" :account="user.account" :size="34" />
 
@@ -125,7 +190,8 @@ async function logout() {
 
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item :icon="SwitchButton" command="logout">退出登录</el-dropdown-item>
+              <el-dropdown-item :icon="Lock" command="changePassword">修改密码</el-dropdown-item>
+              <el-dropdown-item :icon="SwitchButton" command="logout" divided>退出登录</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -159,6 +225,53 @@ async function logout() {
         </el-container>
       </el-container>
     </el-container>
+
+    <el-dialog
+      v-model="passwordDialogVisible"
+      title="修改密码"
+      width="420px"
+      :close-on-click-modal="false"
+      @closed="resetPasswordForm"
+    >
+      <el-form
+        ref="passwordFormRef"
+        :model="passwordForm"
+        :rules="passwordRules"
+        label-width="88px"
+      >
+        <el-form-item label="原密码" prop="oldPassword">
+          <el-input
+            v-model="passwordForm.oldPassword"
+            type="password"
+            show-password
+            placeholder="请输入当前密码"
+          />
+        </el-form-item>
+        <el-form-item label="新密码" prop="newPassword">
+          <el-input
+            v-model="passwordForm.newPassword"
+            type="password"
+            show-password
+            placeholder="至少 8 位字符"
+          />
+        </el-form-item>
+        <el-form-item label="确认密码" prop="confirmPassword">
+          <el-input
+            v-model="passwordForm.confirmPassword"
+            type="password"
+            show-password
+            placeholder="请再次输入新密码"
+            @keyup.enter="submitPasswordChange"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="passwordDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="passwordSubmitting" @click="submitPasswordChange">
+          确认修改
+        </el-button>
+      </template>
+    </el-dialog>
   </el-config-provider>
 </template>
 

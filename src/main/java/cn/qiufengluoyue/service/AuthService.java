@@ -1,5 +1,6 @@
 package cn.qiufengluoyue.service;
 
+import cn.qiufengluoyue.dto.ChangePasswordRequest;
 import cn.qiufengluoyue.dto.LoginRequest;
 import cn.qiufengluoyue.dto.RegisterRequest;
 import cn.qiufengluoyue.vo.LoginUserVO;
@@ -39,4 +40,11 @@ public interface AuthService {
      * 退出当前设备的登录态
      */
     void logout();
+
+    /**
+     * 修改当前登录用户密码
+     *
+     * @param request 原密码与新密码
+     */
+    void changePassword(ChangePasswordRequest request);
 }

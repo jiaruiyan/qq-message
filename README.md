@@ -72,6 +72,8 @@ docker compose logs -f
 
 启动成功后，浏览器访问 `http://服务器IP:8080` 即可进入系统。宿主机 `./logs/qq-message.log` 会持久保存运行日志。
 
+> **默认管理员账号**：首次初始化数据库时会自动创建管理员账号 `admin`，默认密码为 `admin`（由 [V0.0.4__init_admin.sql](src/main/resources/db/migration/V0.0.4__init_admin.sql) 自动写入）。登录后请点击页面右上角头像，通过**修改密码**及时修改默认密码。
+
 ---
 
 ## 三、环境变量说明

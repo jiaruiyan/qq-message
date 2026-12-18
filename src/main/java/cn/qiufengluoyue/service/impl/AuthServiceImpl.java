@@ -2,6 +2,7 @@ package cn.qiufengluoyue.service.impl;
 
 import cn.dev33.satoken.stp.StpUtil;
 import cn.qiufengluoyue.common.BizException;
+import cn.qiufengluoyue.dto.ChangePasswordRequest;
 import cn.qiufengluoyue.dto.LoginRequest;
 import cn.qiufengluoyue.dto.RegisterRequest;
 import cn.qiufengluoyue.po.User;
@@ -109,6 +110,32 @@ public class AuthServiceImpl implements AuthService {
     @Override
     public void logout() {
         StpUtil.logout();
+    }
+
+    @Override
+    public void changePassword(ChangePasswordRequest request) {
+        if (request == null || !StringUtils.hasText(request.getOldPassword())
+                || !StringUtils.hasText(request.getNewPassword())) {
+            throw new BizException("原密码和新密码不能为空");
+        }
+        String newPassword = request.getNewPassword();
+        if (newPassword.length() < MIN_PASSWORD_LENGTH) {
+            throw new BizException("新密码长度不能少于 " + MIN_PASSWORD_LENGTH + " 位");
+        }
+
+        User user = loadLoginUser();
+        if (!passwordEncoder.matches(request.getOldPassword(), user.getPassword())) {
+            throw new BizException("原密码错误");
+        }
+        if (passwordEncoder.matches(newPassword, user.getPassword())) {
+            throw new BizException("新密码不能与原密码相同");
+        }
+
+        userService.lambdaUpdate()
+                .set(User::getPassword, passwordEncoder.encode(newPassword))
+                .eq(User::getId, user.getId())
+                .update();
+        log.info("用户修改密码成功, userId={}, account={}", user.getId(), user.getAccount());
     }
 
     /**

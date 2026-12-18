@@ -8,6 +8,12 @@ export interface UserInfo {
   admin: boolean
 }
 
+/** 对应后端 cn.qiufengluoyue.dto.ChangePasswordRequest */
+export interface ChangePasswordPayload {
+  oldPassword: string
+  newPassword: string
+}
+
 /**
  * 通用鉴权接口（对应后端 AuthController 中除登录外的部分）。
  * 这些接口不专属某个页面，因此放在 api/common 下。
@@ -18,4 +24,5 @@ export const authApi = {
   /** 当前登录用户，未登录时响应体 code 为 401（ApiCode.UNAUTHORIZED） */
   me: () => get<UserInfo>('/auth/me'),
   logout: () => post<void>('/auth/logout'),
+  changePassword: (payload: ChangePasswordPayload) => post<void>('/auth/change-password', payload),
 }
