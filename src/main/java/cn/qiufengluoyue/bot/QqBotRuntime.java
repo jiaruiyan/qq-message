@@ -288,6 +288,8 @@ public class QqBotRuntime {
         try {
             for (int page = 0; members.size() < limit && page < MEMBER_MAX_PAGES; page++) {
                 String raw = currentBot.executeTextBlocking(new GetGroupMembersApi(groupOpenid, cursor));
+                log.info("拉取群成员接口响应, botId={}, groupOpenid={}, page={}, raw={}",
+                        botId, groupOpenid, page, raw);
                 if (!StringUtils.hasText(raw)) {
                     break;
                 }
@@ -322,7 +324,9 @@ public class QqBotRuntime {
             }
             return members;
         } catch (RuntimeException e) {
-            throw new BizException(describe(e, "读取群成员"));
+            String reason = describe(e, "读取群成员");
+            log.warn("拉取群成员失败, botId={}, groupOpenid={}, reason={}", botId, groupOpenid, reason);
+            throw new BizException(reason);
         }
     }
 

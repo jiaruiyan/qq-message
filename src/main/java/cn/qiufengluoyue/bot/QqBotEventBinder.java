@@ -2,6 +2,7 @@ package cn.qiufengluoyue.bot;
 
 import cn.qiufengluoyue.common.BizException;
 import cn.qiufengluoyue.po.BotGroup;
+import cn.qiufengluoyue.service.BotGroupMemberService;
 import cn.qiufengluoyue.service.BotGroupService;
 import cn.qiufengluoyue.vo.QqGroupVO;
 import lombok.RequiredArgsConstructor;
@@ -72,6 +73,8 @@ public class QqBotEventBinder {
     private static final long INFO_FRESH_MINUTES = 10L;
 
     private final BotGroupService botGroupService;
+
+    private final BotGroupMemberService botGroupMemberService;
 
     /**
      * 给一个刚建好的 Application 挂上这台机器人的所有监听
@@ -184,6 +187,8 @@ public class QqBotEventBinder {
         GroupAtMessageCreate source = event.getSourceEventEntity();
         GroupAtMessageCreate.Data data = source == null ? null : source.getData();
         String groupOpenid = data == null ? null : normalize(data.getGroupOpenid());
+        GroupAtMessageCreate.Author author = data == null ? null : data.getAuthor();
+        String memberOpenid = (author == null || author.getBot()) ? null : normalize(author.getMemberOpenid());
         String eventId = event.getId().toString();
         runtime.markEvent(GROUP_AT_MESSAGE_CREATE);
         if (!StringUtils.hasText(groupOpenid)) {
@@ -192,6 +197,9 @@ public class QqBotEventBinder {
         try {
             BotGroup row = botGroupService.recordSeen(runtime.getBotId(), groupOpenid, SOURCE_MESSAGE,
                     GROUP_AT_MESSAGE_CREATE, eventId);
+            if (StringUtils.hasText(memberOpenid)) {
+                botGroupMemberService.recordFromMessage(runtime.getBotId(), groupOpenid, memberOpenid);
+            }
             if (row != null && !StringUtils.hasText(row.getGroupName())) {
                 syncGroupInfo(runtime, row, false);
             }

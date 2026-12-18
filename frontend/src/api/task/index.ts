@@ -123,9 +123,9 @@ export const taskApi = {
   /** 校验一个 group_openid 对这个机器人是否可用，顺带取群名 */
   checkGroup: (botId: number, groupOpenid: string) =>
     get<QqGroupItem>('/task/group/check', { botId, groupOpenid }, { timeout: QQ_TIMEOUT }),
-  /** 群成员，作为 @ 人员候选 */
-  groupMembers: (botId: number, groupOpenid: string) =>
-    get<QqMemberItem[]>('/task/group/members', { botId, groupOpenid }, { timeout: QQ_TIMEOUT }),
+  /** 群成员，作为 @ 人员候选；refresh=true 时强制从 QQ 同步最新列表并落库 */
+  groupMembers: (botId: number, groupOpenid: string, refresh = false) =>
+    get<QqMemberItem[]>('/task/group/members', { botId, groupOpenid, refresh }, { timeout: QQ_TIMEOUT }),
   /** 测试推送：逐群发送，返回每个群的成功/失败 */
   testNotification: (payload: NotificationTestPayload) =>
     post<QqPushResult[]>('/task/notification/test', payload, { timeout: QQ_TIMEOUT }),

@@ -104,8 +104,10 @@ public class TaskController {
     @GetMapping("/group/members")
     public Result<List<QqMemberVO>> groupMembers(@RequestParam Integer botId,
                                                  @RequestParam String groupOpenid,
-                                                 @RequestParam(required = false) Integer limit) {
-        return Result.ok(taskService.groupMembers(botId, groupOpenid, limit, StpUtil.getLoginIdAsInt(), isAdmin()));
+                                                 @RequestParam(required = false) Integer limit,
+                                                 @RequestParam(defaultValue = "false") boolean refresh) {
+        return Result.ok(taskService.groupMembers(
+                botId, groupOpenid, limit, refresh, StpUtil.getLoginIdAsInt(), isAdmin()));
     }
 
     /**

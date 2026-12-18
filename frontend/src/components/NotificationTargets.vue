@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 // ElMessage 由 unplugin-auto-import 注入（含样式）；ElMessageBox 不在注入清单里，只能显式引入并自带样式
 import { ElMessageBox } from 'element-plus'
 import 'element-plus/es/components/message-box/style/css'
-import { Delete, Plus, Promotion } from '@element-plus/icons-vue'
+import { Delete, Plus, Promotion, Refresh } from '@element-plus/icons-vue'
 import {
   emptyNotificationTarget,
   taskApi,
@@ -56,6 +56,16 @@ const checking = ref<Record<string, boolean>>({})
 const checked = ref<Record<string, { ok: boolean; text: string }>>({})
 const testingIndex = ref<number | null>(null)
 
+function preloadConfiguredMembers() {
+  if (!props.botId) return
+  for (const item of props.modelValue) {
+    const openid = item.notificationGroup?.trim()
+    if (openid) {
+      void loadMembers(openid)
+    }
+  }
+}
+
 watch(
   () => props.botId,
   () => {
@@ -65,8 +75,16 @@ watch(
     checking.value = {}
     checked.value = {}
     void loadGroups()
+    preloadConfiguredMembers()
   },
   { immediate: true },
+)
+
+watch(
+  () => props.modelValue.map((item) => item.notificationGroup?.trim() ?? '').join(','),
+  () => {
+    preloadConfiguredMembers()
+  },
 )
 
 /**
@@ -149,10 +167,10 @@ async function verifyGroup(openid: string) {
   }
 }
 
-async function loadMembers(openid: string) {
-  if (!props.botId || membersByGroup.value[openid] || membersLoading.value[openid]) return
+async function loadMembers(openid: string, force = false) {
+  if (!props.botId || (!force && membersByGroup.value[openid]) || membersLoading.value[openid]) return
   membersLoading.value = { ...membersLoading.value, [openid]: true }
-  const list = await taskApi.groupMembers(props.botId, openid).catch(() => null)
+  const list = await taskApi.groupMembers(props.botId, openid, force).catch(() => null)
   membersLoading.value = { ...membersLoading.value, [openid]: false }
   if (!list) {
     membersNotice.value = {
@@ -336,6 +354,7 @@ async function testAll() {
           :loading="membersLoading[item.notificationGroup]"
           :disabled="!item.notificationGroup"
           class="notify__users"
+          @visible-change="(open: boolean) => open && item.notificationGroup && loadMembers(item.notificationGroup)"
           @change="onUsersChange(index, $event)"
         >
           <el-option
@@ -345,6 +364,16 @@ async function testAll() {
             :value="option.value"
           />
         </el-select>
+        <el-button
+          link
+          type="primary"
+          :icon="Refresh"
+          :loading="membersLoading[item.notificationGroup]"
+          :disabled="!item.notificationGroup"
+          @click="loadMembers(item.notificationGroup, true)"
+        >
+          刷新成员
+        </el-button>
         <el-switch
           :model-value="item.notification === 1"
           active-text="通知全员"

@@ -76,11 +76,13 @@ public interface TaskService extends IService<Task> {
     QqGroupVO checkGroup(Integer botId, String groupOpenid, Integer currentUserId, boolean admin);
 
     /**
-     * 取群成员，作为 @ 人员的候选项
+     * 取群成员，作为 @ 人员的候选项；默认优先读本地缓存，refresh=true 时强制回源 QQ 同步并落库
      *
-     * @param limit 最多取多少条，接口单页 30 条，服务层会翻页凑
+     * @param limit   最多取多少条，接口单页 30 条，服务层会翻页凑
+     * @param refresh 是否强制从 QQ 开放平台重新拉取
      */
-    List<QqMemberVO> groupMembers(Integer botId, String groupOpenid, Integer limit, Integer currentUserId, boolean admin);
+    List<QqMemberVO> groupMembers(Integer botId, String groupOpenid, Integer limit, boolean refresh,
+                                  Integer currentUserId, boolean admin);
 
     /**
      * 测试推送：按传入的通知目标逐个群发一条文本消息（带 @），把每个群的成功/失败原样返回

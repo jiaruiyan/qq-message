@@ -12,6 +12,7 @@ import cn.qiufengluoyue.po.ServerGroup;
 import cn.qiufengluoyue.po.Task;
 import cn.qiufengluoyue.scheduler.TaskExecutionScheduler;
 import cn.qiufengluoyue.service.BotConfigService;
+import cn.qiufengluoyue.service.BotGroupMemberService;
 import cn.qiufengluoyue.service.QqBotApiService;
 import cn.qiufengluoyue.service.TaskService;
 import cn.qiufengluoyue.util.JsonUtil;
@@ -143,6 +144,8 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     private final TaskExecutionScheduler taskExecutionScheduler;
 
     private final ServerGroupMapper serverGroupMapper;
+
+    private final BotGroupMemberService botGroupMemberService;
 
     /**
      * QQ 调用是纯 IO，用虚拟线程并发跑，别让群下拉和批量测试推送串行占住请求线程
@@ -288,12 +291,20 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     }
 
     @Override
-    public List<QqMemberVO> groupMembers(Integer botId, String groupOpenid, Integer limit,
+    public List<QqMemberVO> groupMembers(Integer botId, String groupOpenid, Integer limit, boolean refresh,
                                          Integer currentUserId, boolean admin) {
         BotConfig bot = requireBot(botId, currentUserId, admin);
         String openid = requireGroupOpenid(groupOpenid);
         int size = limit == null || limit < 1 ? DEFAULT_MEMBER_LIMIT : Math.min(limit, MAX_MEMBER_LIMIT);
-        return qqBotApiService.groupMembers(bot.getId(), openid, size).stream()
+        if (!refresh) {
+            List<QqMemberVO> cached = botGroupMemberService.listCached(bot.getId(), openid, size);
+            if (!cached.isEmpty()) {
+                return cached;
+            }
+        }
+        List<QqMemberVO> remote = qqBotApiService.groupMembers(bot.getId(), openid, size);
+        botGroupMemberService.syncMembers(bot.getId(), openid, remote);
+        return remote.stream()
                 // 机器人自己也在成员列表里，@ 它没意义
                 .filter(member -> !Boolean.TRUE.equals(member.getBot()))
                 .toList();
