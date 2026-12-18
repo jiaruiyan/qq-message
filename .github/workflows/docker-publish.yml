@@ -39,5 +39,7 @@ jobs:
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/qq-message:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/qq-message:${{ steps.pom.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
