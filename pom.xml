@@ -1,0 +1,222 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.2.0</version>
+        <relativePath/> <!-- lookup parent from repository -->
+    </parent>
+    <groupId>cn.qiufengluoyue</groupId>
+    <artifactId>QqMessage</artifactId>
+    <version>0.0.2</version>
+    <name>qq-message</name>
+    <description>qq消息推送</description>
+    <!-- 版本管理-->
+    <properties>
+        <java.version>21</java.version>
+        <mysql.version>26.10.0</mysql.version>
+        <!-- MyBatisPlus -->
+        <mybatis-plus.version>3.5.17</mybatis-plus.version>
+        <!-- mybatis 官方测试组件（注意：这是 mybatis-spring-boot 的版本线，与 Spring Boot 版本无关） -->
+        <mybatis-spring-boot.version>4.1.0</mybatis-spring-boot.version>
+        <!-- Redisson（含分布式锁），注意：4.x starter 按当前 Spring Boot 大版本线构建 -->
+        <redisson.version>4.8.0</redisson.version>
+        <sa-token.version>1.46.0</sa-token.version>
+        <!-- 内部 JSON 读写（库里那几列 + QQ 报文解析）用 fastjson2；Web 层响应仍由 Boot 的 Jackson 负责 -->
+        <fastjson2.version>2.0.65</fastjson2.version>
+        <!-- Simple Robot（simbot）统一版本线：核心、QQ 组件必须同版本 -->
+        <simbot.version>5.0.0-Alpha3</simbot.version>
+        <!-- simbot 内部用到的 Ktor 引擎版本；3.3.3 存在已知 CVE，通过 ktor-bom 统一对齐到 3.4.4 -->
+        <ktor.version>3.4.4</ktor.version>
+        <!-- 腾讯云 COS SDK：地图图片前端直传，后端只签发预签名 PUT -->
+        <cos.version>5.6.245</cos.version>
+    </properties>
+    <dependencyManagement>
+        <dependencies>
+            <!-- 对齐 simbot 传递引入的 Ktor 模块版本，修复 3.3.3 已知漏洞 -->
+            <dependency>
+                <groupId>io.ktor</groupId>
+                <artifactId>ktor-bom</artifactId>
+                <version>${ktor.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+    <dependencies>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+            <exclusions>
+                <exclusion>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-starter-tomcat</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <!-- 启用jetty 停用tomcat-->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-jetty</artifactId>
+        </dependency>
+
+        <!-- lombok依赖 -->
+        <dependency>
+            <groupId>org.projectlombok</groupId>
+            <artifactId>lombok</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- MyBatisPlus -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-spring-boot4-starter</artifactId>
+            <version>${mybatis-plus.version}</version>
+        </dependency>
+        <!-- MyBatisPlus分页插件 作者给独立出来了 -->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-jsqlparser</artifactId>
+            <version>${mybatis-plus.version}</version>
+        </dependency>
+        <!--- MySql数据库连接 -->
+        <dependency>
+            <groupId>com.mysql</groupId>
+            <artifactId>mysql-connector-j</artifactId>
+            <version>${mysql.version}</version>
+        </dependency>
+
+        <!-- Flyway 数据库迁移：启动时自动执行 classpath:db/migration 下的版本化 SQL -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-flyway</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-mysql</artifactId>
+        </dependency>
+
+        <!-- Redis：Redisson 客户端（自带 spring-data-redis 集成，替换 Lettuce 连接工厂）。
+             多实例部署时用于分布式锁等场景，RedissonClient 会根据 spring.data.redis.* 自动装配 -->
+<!--        <dependency>-->
+<!--            <groupId>org.redisson</groupId>-->
+<!--            <artifactId>redisson-spring-boot-starter</artifactId>-->
+<!--            <version>${redisson.version}</version>-->
+<!--        </dependency>-->
+
+        <dependency>
+            <groupId>cn.dev33</groupId>
+            <artifactId>sa-token-spring-boot4-starter</artifactId>
+            <version>${sa-token.version}</version>
+        </dependency>
+
+        <!-- 内部 JSON 读写：库里那几列文本 + QQ 报文解析。
+             注意 Web 层的响应序列化仍是 Boot 自带的 Jackson，没换成 fastjson2 的 HttpMessageConverter，
+             所以 Result 包装、LocalDateTime 的 ISO 格式都不受影响，前端不用改 -->
+        <dependency>
+            <groupId>com.alibaba.fastjson2</groupId>
+            <artifactId>fastjson2</artifactId>
+            <version>${fastjson2.version}</version>
+        </dependency>
+
+        <!-- BCrypt 密码加密：只引 spring-security-crypto 这个纯工具包，
+             不引 spring-boot-starter-security（那会带来的全局过滤器与默认登录页都不需要） -->
+        <dependency>
+            <groupId>org.springframework.security</groupId>
+            <artifactId>spring-security-crypto</artifactId>
+        </dependency>
+
+        <!-- Simple Robot（simbot）核心：进程内起 Application、注册机器人、收网关事件。
+             官方只在 Boot 3 下提供 starter，本工程是 Boot 4，所以不用 starter，改为代码里手工 launch -->
+        <dependency>
+            <groupId>love.forte.simbot</groupId>
+            <artifactId>simbot-core-jvm</artifactId>
+            <version>${simbot.version}</version>
+        </dependency>
+        <!-- QQ 组件：QQGuildComponent + QQGuildBotManager + 群/频道事件与 API -->
+        <dependency>
+            <groupId>love.forte.simbot.component</groupId>
+            <artifactId>simbot-component-qq-core-jvm</artifactId>
+            <version>${simbot.version}</version>
+        </dependency>
+        <!-- simbot 不自带 HTTP 引擎，必须放一个 Ktor 引擎实现；CIO 是官方推荐的纯协程引擎 -->
+        <dependency>
+            <groupId>io.ktor</groupId>
+            <artifactId>ktor-client-cio-jvm</artifactId>
+            <version>${ktor.version}</version>
+        </dependency>
+
+        <!-- 腾讯云 COS：地图图片由浏览器直传，后端只用它签发预签名 PUT -->
+        <dependency>
+            <groupId>com.qcloud</groupId>
+            <artifactId>cos_api</artifactId>
+            <version>${cos.version}</version>
+        </dependency>
+
+        <!-- test相关-->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.mybatis.spring.boot</groupId>
+            <artifactId>mybatis-spring-boot-starter-test</artifactId>
+            <version>${mybatis-spring-boot.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- 内存数据库：仅测试用，让鉴权流程在没有本地 MySQL 时也能端到端验证 -->
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!--mybatis模板生成-->
+        <dependency>
+            <groupId>com.baomidou</groupId>
+            <artifactId>mybatis-plus-generator</artifactId>
+            <version>${mybatis-plus.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- 代码生成器使用 Freemarker 模板引擎，必须显式引入（版本由 Spring Boot 管理） -->
+        <dependency>
+            <groupId>org.freemarker</groupId>
+            <artifactId>freemarker</artifactId>
+            <version>2.3.35</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <annotationProcessorPaths>
+                        <path>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </path>
+                    </annotationProcessorPaths>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>
+                            <groupId>org.projectlombok</groupId>
+                            <artifactId>lombok</artifactId>
+                        </exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+
+</project>

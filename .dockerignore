@@ -1,0 +1,12 @@
+.git
+.idea
+*.iml
+target/
+logs/
+docs/
+.DS_Store
+**/application-local.yml
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/.vite/

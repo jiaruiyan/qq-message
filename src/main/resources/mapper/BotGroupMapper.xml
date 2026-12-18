@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.qiufengluoyue.mapper.BotGroupMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="cn.qiufengluoyue.po.BotGroup">
+        <id column="id" property="id" />
+        <result column="bot_id" property="botId" />
+        <result column="group_openid" property="groupOpenid" />
+        <result column="group_name" property="groupName" />
+        <result column="member_count" property="memberCount" />
+        <result column="status" property="status" />
+        <result column="join_time" property="joinTime" />
+        <result column="quit_time" property="quitTime" />
+        <result column="op_member_openid" property="opMemberOpenid" />
+        <result column="msg_receive" property="msgReceive" />
+        <result column="source" property="source" />
+        <result column="info_sync_time" property="infoSyncTime" />
+        <result column="last_event_type" property="lastEventType" />
+        <result column="last_event_id" property="lastEventId" />
+        <result column="create_time" property="createTime" />
+        <result column="update_time" property="updateTime" />
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, bot_id, group_openid, group_name, member_count, status, join_time, quit_time,
+        op_member_openid, msg_receive, source, info_sync_time, last_event_type, last_event_id,
+        create_time, update_time
+    </sql>
+
+</mapper>

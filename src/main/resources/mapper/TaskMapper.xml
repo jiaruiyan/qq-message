@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.qiufengluoyue.mapper.TaskMapper">
+
+    <!-- 通用查询映射结果 -->
+    <resultMap id="BaseResultMap" type="cn.qiufengluoyue.po.Task">
+        <id column="id" property="id" />
+        <result column="name" property="name" />
+        <result column="enable" property="enable" />
+        <result column="corn" property="corn" />
+        <result column="create_user_id" property="createUserId" />
+        <result column="game_type" property="gameType" />
+        <result column="server_ip_list" property="serverIpList" />
+        <result column="map_name_list" property="mapNameList" />
+        <result column="bot_id" property="botId" />
+        <result column="create_time" property="createTime" />
+    </resultMap>
+
+    <!-- 通用查询结果列 -->
+    <sql id="Base_Column_List">
+        id, name, enable, corn, create_user_id, game_type, server_ip_list, map_name_list, bot_id, create_time
+    </sql>
+
+</mapper>

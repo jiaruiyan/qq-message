@@ -1,0 +1,120 @@
+spring:
+  profiles:
+    active:
+      - local
+  application:
+    # 应用名称
+    name: qq-message
+  # 数据库连接（通过环境变量注入，避免把密码提交进仓库）
+  datasource:
+    # 数据库连接。serverTimezone 建议使用 Asia/Shanghai，避免 UTC 导致的 8 小时时差问题
+    url: ${DB_URL:jdbc:mysql://localhost:3306/qq_message?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&nullCatalogMeansCurrent=true}
+    # 用户名
+    username: ${DB_USERNAME:root}
+    # 密码
+    password: ${DB_PASSWORD:}
+    # HikariCP 连接池基础配置
+    hikari:
+      minimum-idle: 5
+      maximum-pool-size: 20
+      connection-timeout: 30000
+      # 比数据库侧 wait_timeout 略小，避免连接被数据库单方面断开
+      max-lifetime: 600000
+  # Flyway 数据库迁移：自动建表与版本升级
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    # 兼容已有手工建表的库：基线设为 0，确保 V0.0.1（CREATE TABLE IF NOT EXISTS）也能安全补全缺失表
+    baseline-on-migrate: true
+    baseline-version: 0
+# 服务器配置
+server:
+  # 端口
+  port: 8080
+
+# Sa-Token 配置（前缀固定为 sa-token，由 starter 绑定到 SaTokenConfig）
+sa-token:
+  # token 名称，同时也是前端要带的请求头名称：satoken: <tokenValue>
+  token-name: satoken
+  # 登录态有效期（秒），2592000 = 30 天；到期后需重新登录
+  timeout: 2592000
+  # 最低活跃频率（秒），-1 表示不限制；设为正数则长时间无请求会掉线，需要前端配合续期
+  active-timeout: -1
+  # 允许同一账号多端同时在线
+  is-concurrent: true
+  # false：每次登录都发一个新 token，多端互不影响；true：多端共用一个 token
+  is-share: false
+  # token 风格：uuid / simple-uuid / random-32 / tik
+  token-style: uuid
+  # 前后端分离：只从请求头读 token，不读 cookie（避免 CSRF，也不再依赖跨域携带 cookie）
+  is-read-header: true
+  is-read-cookie: false
+  # 关闭控制台鉴权日志，需要排查登录问题时改 true
+  is-log: false
+  # 说明：未引入 sa-token-redis/redisson 插件时，会话保存在进程内存中，
+  # 重启即失效、多实例之间不共享。多实例部署需补 sa-token 的 Redis 集成包。
+# 应用自定义配置
+app:
+  cors:
+    # 允许跨域的前端来源，逗号分隔。生产环境务必改成具体域名，如 https://a.com,https://b.com
+    allowed-origins: "*"
+  # 腾讯云 COS：地图图片前端直传。文件不经过应用服务器，这里只用来签发预签名 PUT。
+  # 密钥一律用环境变量注入，不落仓库；bucket 需配 CORS，允许前端域名发 PUT。
+  cos:
+    bucket: ${COS_BUCKET:}
+    region: ${COS_REGION:ap-beijing}
+    secret-id: ${COS_SECRET_ID:}
+    secret-key: ${COS_SECRET_KEY:}
+    # 图片访问域名（自定义 CDN 或桶默认域名），末尾不要带 /
+    base-url: ${COS_BASE_URL:}
+    # 对象 key 前缀，最终路径为 {prefix}/{yyyyMMdd}/{uuid}.{ext}
+    key-prefix: ${COS_KEY_PREFIX:qq-message}
+    # 预签名有效期（秒）
+    upload-expire-seconds: ${COS_UPLOAD_EXPIRE_SECONDS:600}
+  # Steam Web API：用于定时查询 CS2 服务器当前地图与在线人数
+  steam:
+    api-key: ${STEAM_API_KEY:}
+    base-url: ${STEAM_API_BASE_URL:https://api.steampowered.com}
+    timeout-ms: ${STEAM_API_TIMEOUT_MS:30000}
+    # 仅给 Steam Web API 单独走本地 HTTP 代理（不影响 QQ 机器人直连），不用时留空
+    proxy-host: ${STEAM_PROXY_HOST:}
+    proxy-port: ${STEAM_PROXY_PORT:}
+
+# QQ 机器人开放平台调用配置（Simple Robot / simbot 读取，见 bot/QqBotRuntimeManager）
+qq:
+  bot:
+    # 单次接口调用超时（毫秒），取 token、发消息、查群信息都走这一个值
+    timeout-ms: ${QQ_BOT_TIMEOUT_MS:10000}
+    # 事件接收通道：WebSocket 长连接（收群事件维护 bot_group，见 bot/QqBotEventBinder）
+    ws:
+      # 关掉后只保留 REST：群事件收不到，bot_group 表也不会自己长数据
+      enabled: ${QQ_BOT_WS_ENABLED:true}
+      # 事件订阅位标记（intents），默认 1<<25 = GROUP_AND_C2C_EVENT，
+      # 这一位里含 GROUP_ADD_ROBOT / GROUP_DEL_ROBOT / GROUP_MSG_RECEIVE / GROUP_MSG_REJECT / GROUP_AT_MESSAGE_CREATE，
+      # 正好是维护 bot_group 需要的全部事件。
+      # 想再收群成员进出事件就配 50331648（= 1<<24 | 1<<25），1<<24 不在默认订阅位里，需要平台单独开放；
+      # 当前控制台（2026-12）没有权限申请入口，1<<25 随 QQ 群场景一起可用，免申请的只有
+      # 1<<0 GUILDS、1<<1 GUILD_MEMBERS、1<<30 PUBLIC_GUILD_MESSAGES。
+      # 鉴权被拒时网关会带 close code（4013 intents 不合法、4014 无权限）；
+      # 连不上时先看页面「网关状态」里的 lastError，simbot 会把平台返回的错误带出来。
+      # 快速 A/B：临时配 QQ_BOT_WS_INTENTS=1 重启，能连上就说明协议没问题，问题在群事件授权或连接被占用。
+      intents: ${QQ_BOT_WS_INTENTS:33554432}
+# 日志级别与文件输出
+logging:
+  file:
+    name: ${LOG_FILE:logs/qq-message.log}
+  level:
+    # 全局日志级别（Spring Boot 要求在 level 下用 root 指定全局，不能直接写 level: DEBUG）
+    root: INFO
+
+mybatis-plus:
+  # xml 文件位置
+  mapper-locations: classpath:mapper/*.xml
+  global-config:
+    # 关闭启动 banner
+    banner: false
+    db-config:
+      # 逻辑删除全局配置（配合实体类 @TableLogic 字段 is_delete）
+      logic-delete-field: isDelete
+      logic-delete-value: 1
+      logic-not-delete-value: 0
