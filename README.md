@@ -38,7 +38,7 @@ docker run -d \
   -e COS_SECRET_ID="你的腾讯云SecretId" \
   -e COS_SECRET_KEY="你的腾讯云SecretKey" \
   -e COS_BASE_URL="https://你的图片访问域名" \
-  你的DockerHub用户名/qq-message:latest
+  qiufengluoyue/qq-message:latest
 ```
 
 **使用外部 MySQL（配置 `DB_URL` 后不会启动内置 MySQL）：**
@@ -58,7 +58,7 @@ docker run -d \
   -e COS_SECRET_ID="你的腾讯云SecretId" \
   -e COS_SECRET_KEY="你的腾讯云SecretKey" \
   -e COS_BASE_URL="https://你的图片访问域名" \
-  你的DockerHub用户名/qq-message:latest
+  qiufengluoyue/qq-message:latest
 ```
 
 ### 方式 2：`docker-compose.yml` 启动（推荐）
@@ -66,7 +66,7 @@ docker run -d \
 ```yaml
 services:
   qq-message:
-    image: 你的DockerHub用户名/qq-message:latest
+    image: qiufengluoyue/qq-message:latest
     container_name: qq-message
     restart: unless-stopped
     ports:
@@ -132,6 +132,25 @@ docker compose logs -f
 | `COS_BASE_URL` | 是 | 空 | 图片公网访问域名（自定义 CDN 域名或桶默认域名，末尾不要带 `/`） |
 | `COS_KEY_PREFIX` | 否 | `qq-message` | 上传到 COS 的对象路径前缀 |
 | `COS_UPLOAD_EXPIRE_SECONDS` | 否 | `600` | 前端直传预签名 URL 有效期（秒，后端上限 3600） |
+
+**腾讯云 COS 获取与配置步骤：**
+
+1. **创建存储桶并获取 `COS_BUCKET` / `COS_REGION` / `COS_BASE_URL`**
+   - 登录 [腾讯云 COS 控制台](https://console.cloud.tencent.com/cos) → **存储桶列表** → **创建存储桶**。
+   - **访问权限**建议选择 **公有读私有写**（用于前端展示与 QQ 群消息推送展示地图图片）。
+   - 创建后进入存储桶 **概览** 页：
+     - **存储桶名称** 即 `COS_BUCKET`（格式类似 `qq-message-1250000000`，必须带 `-APPID` 后缀）。
+     - **所属地域** 括号内的英文标识即 `COS_REGION`（例如 `ap-beijing`、`ap-shanghai`、`ap-guangzhou`）。
+     - **访问域名**（`https://<存储桶名称>.cos.<地域>.myqcloud.com`，或你自己绑定的自定义 CDN 域名）即 `COS_BASE_URL`（**末尾不要带 `/`**）。
+2. **配置跨域访问 CORS（重要，否则前端上传图片会失败）**
+   - 在存储桶左侧菜单进入 **安全管理 → 跨域访问 CORS 设置 → 添加规则**：
+     - **来源 Origin**：填写你的系统访问域名/地址（例如 `http://你的服务器IP:8080`，或测试阶段填 `*`）。
+     - **操作 Methods**：至少勾选 `GET`、`PUT`、`HEAD`。
+     - **Allow-Headers**：填 `*`。
+     - **Expose-Headers**：填 `ETag`。
+3. **获取 `COS_SECRET_ID` 与 `COS_SECRET_KEY`**
+   - 登录 [腾讯云访问管理 CAM](https://console.cloud.tencent.com/cam/capi) → **API 密钥管理**，查看或新建密钥获取 `SecretId` 与 `SecretKey`。
+   - 生产环境建议在 CAM 新建子用户，仅授予 COS 对应存储桶的读写权限后再生成子用户密钥。
 
 ### 4. QQ 机器人与运行参数（可选）
 
