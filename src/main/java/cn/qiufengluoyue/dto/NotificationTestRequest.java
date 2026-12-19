@@ -26,6 +26,11 @@ public class NotificationTestRequest {
     private Integer botId;
 
     /**
+     * 编辑已有任务时顺带传入的任务 id（选填，新建任务未保存时为空），用于推送失败日志关联任务
+     */
+    private Integer taskId;
+
+    /**
      * 要测试的通知目标，一条对应一个群
      */
     private List<NotificationTarget> notificationList;

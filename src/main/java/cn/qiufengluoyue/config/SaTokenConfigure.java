@@ -37,7 +37,8 @@ public class SaTokenConfigure implements WebMvcConfigurer {
             "/bot-config",
             "/map",
             "/server-group",
-            "/task"
+            "/task",
+            "/push-fail-log"
     };
 
     @Override

@@ -59,6 +59,13 @@ const router = createRouter({
       meta: { title: '任务', requiresAuth: true },
     },
     {
+      path: '/push-fail-log',
+      name: 'push-fail-log',
+      component: () => import('@/views/push-fail-log/index.vue'),
+      // 管理员可查看全部人员并按人员筛选，普通用户仅查看自己的推送失败日志
+      meta: { title: '推送失败日志', requiresAuth: true },
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       component: () => import('@/views/common/not-found/index.vue'),

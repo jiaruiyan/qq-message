@@ -1,16 +1,20 @@
 package cn.qiufengluoyue.scheduler;
 
+import cn.qiufengluoyue.bot.QqBotRuntime;
 import cn.qiufengluoyue.bot.QqBotRuntimeManager;
 import cn.qiufengluoyue.bot.SteamServerQueryClient;
 import cn.qiufengluoyue.common.BizException;
 import cn.qiufengluoyue.dto.NotificationTarget;
+import cn.qiufengluoyue.mapper.BotConfigMapper;
 import cn.qiufengluoyue.mapper.MapInfoMapper;
 import cn.qiufengluoyue.mapper.ServerGroupMapper;
 import cn.qiufengluoyue.mapper.TaskMapper;
+import cn.qiufengluoyue.po.BotConfig;
 import cn.qiufengluoyue.po.MapInfo;
 import cn.qiufengluoyue.po.ServerGroup;
 import cn.qiufengluoyue.po.Task;
 import cn.qiufengluoyue.service.CosStorageService;
+import cn.qiufengluoyue.service.PushFailLogService;
 import cn.qiufengluoyue.service.QqBotApiService;
 import cn.qiufengluoyue.service.TaskPushStateService;
 import cn.qiufengluoyue.util.JsonUtil;
@@ -55,6 +59,7 @@ public class TaskExecutionScheduler {
     private static final int MAX_PARALLEL_STEAM_QUERIES = 8;
 
     private final TaskMapper taskMapper;
+    private final BotConfigMapper botConfigMapper;
     private final ServerGroupMapper serverGroupMapper;
     private final MapInfoMapper mapInfoMapper;
     private final CosStorageService cosStorageService;
@@ -62,20 +67,24 @@ public class TaskExecutionScheduler {
     private final TaskPushStateService taskPushStateService;
     private final QqBotApiService qqBotApiService;
     private final QqBotRuntimeManager qqBotRuntimeManager;
+    private final PushFailLogService pushFailLogService;
     private final ThreadPoolTaskScheduler taskScheduler;
     private final ExecutorService steamQueryExecutor = Executors.newVirtualThreadPerTaskExecutor();
 
     private final Map<Integer, ScheduledFuture<?>> scheduledTasks = new ConcurrentHashMap<>();
 
     public TaskExecutionScheduler(TaskMapper taskMapper,
+                                  BotConfigMapper botConfigMapper,
                                   ServerGroupMapper serverGroupMapper,
                                   MapInfoMapper mapInfoMapper,
                                   CosStorageService cosStorageService,
                                   SteamServerQueryClient serverQueryClient,
                                   TaskPushStateService taskPushStateService,
                                   QqBotApiService qqBotApiService,
-                                  QqBotRuntimeManager qqBotRuntimeManager) {
+                                  QqBotRuntimeManager qqBotRuntimeManager,
+                                  PushFailLogService pushFailLogService) {
         this.taskMapper = taskMapper;
+        this.botConfigMapper = botConfigMapper;
         this.serverGroupMapper = serverGroupMapper;
         this.mapInfoMapper = mapInfoMapper;
         this.cosStorageService = cosStorageService;
@@ -83,6 +92,7 @@ public class TaskExecutionScheduler {
         this.taskPushStateService = taskPushStateService;
         this.qqBotApiService = qqBotApiService;
         this.qqBotRuntimeManager = qqBotRuntimeManager;
+        this.pushFailLogService = pushFailLogService;
 
         this.taskScheduler = new ThreadPoolTaskScheduler();
         this.taskScheduler.setPoolSize(4);
@@ -182,11 +192,11 @@ public class TaskExecutionScheduler {
         if (serverIps.isEmpty() || targetMaps.isEmpty() || targets.isEmpty() || task.getBotId() == null) {
             return;
         }
-        if (!qqBotRuntimeManager.ensureStarted(task.getBotId())) {
-            log.warn("关联机器人未就绪且重启失败，跳过本次定时任务执行: taskId={}, botId={}",
-                    taskId, task.getBotId());
-            return;
-        }
+
+        BotConfig bot = botConfigMapper.selectById(task.getBotId());
+        String botName = resolveBotName(task.getBotId(), bot);
+        Boolean botReady = null;
+        String botNotReadyReason = null;
 
         List<SteamServerQueryClient.ServerInfo> servers = queryServersConcurrently(task.getGameType(), serverIps);
         for (SteamServerQueryClient.ServerInfo info : servers) {
@@ -208,18 +218,50 @@ public class TaskExecutionScheduler {
                 if (!shouldPush) {
                     continue;
                 }
+                if (botReady == null) {
+                    botReady = qqBotRuntimeManager.ensureStarted(task.getBotId());
+                    if (!botReady) {
+                        botNotReadyReason = buildBotNotReadyReason(task.getBotId(), bot);
+                        log.warn("关联机器人未就绪且重启失败，记录推送失败日志: taskId={}, botId={}, reason={}",
+                                taskId, task.getBotId(), botNotReadyReason);
+                    }
+                }
+                if (!botReady) {
+                    pushFailLogService.recordTaskFail(task, botName, target,
+                            info.addr(), info.serverName(), info.mapName(), botNotReadyReason);
+                    continue;
+                }
                 if (plainBody == null) {
                     mapInfo = findMapInfo(task.getGameType(), info.mapName());
                     imageUrl = mapInfo == null ? "" : cosStorageService.accessUrlOf(mapInfo.getImageKey());
                     plainBody = buildPushBody(info, mapInfo);
                     markdownBody = buildMarkdownBody(info, mapInfo, imageUrl);
                 }
-                if (pushToTarget(task.getId(), task.getBotId(), target, markdownBody, plainBody, imageUrl)) {
+                if (pushToTarget(task, botName, target, info, markdownBody, plainBody, imageUrl)) {
                     // 仅该群发送成功才落库；失败的群不更新状态，下次轮询会继续单独重试该群
                     taskPushStateService.recordPushed(task.getId(), info.addr(), groupOpenid, info.mapName());
                 }
             }
         }
+    }
+
+    private String resolveBotName(Integer botId, BotConfig bot) {
+        if (bot != null && StringUtils.hasText(bot.getName())) {
+            return bot.getName();
+        }
+        QqBotRuntime runtime = qqBotRuntimeManager.peek(botId);
+        return runtime == null ? null : runtime.getBotName();
+    }
+
+    private String buildBotNotReadyReason(Integer botId, BotConfig bot) {
+        if (bot == null) {
+            return "关联机器人配置不存在或已被删除（botId=" + botId + "）";
+        }
+        QqBotRuntime runtime = qqBotRuntimeManager.peek(botId);
+        if (runtime != null && StringUtils.hasText(runtime.getLastError())) {
+            return "关联机器人未就绪：" + runtime.getLastError();
+        }
+        return "关联机器人未就绪且自动重连失败";
     }
 
     /**
@@ -361,8 +403,11 @@ public class TaskExecutionScheduler {
         }
     }
 
-    private boolean pushToTarget(Integer taskId, Integer botId, NotificationTarget target,
+    private boolean pushToTarget(Task task, String botName, NotificationTarget target,
+                                 SteamServerQueryClient.ServerInfo info,
                                  String markdownBody, String plainBody, String imageUrl) {
+        Integer taskId = task.getId();
+        Integer botId = task.getBotId();
         String groupOpenid = target.getNotificationGroup();
         String atPrefix = target.buildAtPrefix();
         String markdownContent = StringUtils.hasText(atPrefix) ? atPrefix + "\n" + markdownBody : markdownBody;
@@ -383,10 +428,27 @@ public class TaskExecutionScheduler {
                 } catch (BizException retryEx) {
                     log.warn("定时推送降级重试仍失败, taskId={}, groupOpenid={}, reason={}",
                             taskId, groupOpenid, retryEx.getMessage());
+                    pushFailLogService.recordTaskFail(task, botName, target,
+                            info.addr(), info.serverName(), info.mapName(), retryEx.getMessage());
+                    return false;
+                } catch (RuntimeException retryEx) {
+                    String reason = QqBotRuntime.describe(retryEx, "定时推送降级重试");
+                    log.warn("定时推送降级重试异常, taskId={}, groupOpenid={}, reason={}",
+                            taskId, groupOpenid, reason);
+                    pushFailLogService.recordTaskFail(task, botName, target,
+                            info.addr(), info.serverName(), info.mapName(), reason);
                     return false;
                 }
             }
             log.warn("定时推送失败, taskId={}, groupOpenid={}, reason={}", taskId, groupOpenid, e.getMessage());
+            pushFailLogService.recordTaskFail(task, botName, target,
+                    info.addr(), info.serverName(), info.mapName(), e.getMessage());
+            return false;
+        } catch (RuntimeException e) {
+            String reason = QqBotRuntime.describe(e, "定时推送");
+            log.warn("定时推送异常, taskId={}, groupOpenid={}, reason={}", taskId, groupOpenid, reason);
+            pushFailLogService.recordTaskFail(task, botName, target,
+                    info.addr(), info.serverName(), info.mapName(), reason);
             return false;
         }
     }

@@ -4,7 +4,7 @@ import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { AlarmClock, ArrowDown, ChatDotRound, Cpu, House, Lock, MapLocation, Monitor, SwitchButton } from '@element-plus/icons-vue'
+import { AlarmClock, ArrowDown, ChatDotRound, Cpu, House, Lock, MapLocation, Monitor, SwitchButton, Warning } from '@element-plus/icons-vue'
 import { authApi, type UserInfo } from '@/api/common/auth'
 import { useTokenStore } from '@/store/token'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -28,6 +28,7 @@ const navItems: NavItem[] = [
   { path: '/bot-config', label: '机器人配置', icon: Cpu },
   { path: '/server-group', label: '服务器组配置', icon: Monitor },
   { path: '/task', label: '任务', icon: AlarmClock },
+  { path: '/push-fail-log', label: '推送失败日志', icon: Warning },
   // 地图字典全局共享，普通用户也要能进来查图；写按钮在页面里按管理员角色隐藏
   { path: '/map', label: '地图信息', icon: MapLocation },
 ]

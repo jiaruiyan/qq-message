@@ -13,6 +13,7 @@ import cn.qiufengluoyue.po.Task;
 import cn.qiufengluoyue.scheduler.TaskExecutionScheduler;
 import cn.qiufengluoyue.service.BotConfigService;
 import cn.qiufengluoyue.service.BotGroupMemberService;
+import cn.qiufengluoyue.service.PushFailLogService;
 import cn.qiufengluoyue.service.QqBotApiService;
 import cn.qiufengluoyue.service.TaskService;
 import cn.qiufengluoyue.util.JsonUtil;
@@ -146,6 +147,8 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     private final ServerGroupMapper serverGroupMapper;
 
     private final BotGroupMemberService botGroupMemberService;
+
+    private final PushFailLogService pushFailLogService;
 
     /**
      * QQ 调用是纯 IO，用虚拟线程并发跑，别让群下拉和批量测试推送串行占住请求线程
@@ -315,12 +318,27 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         BotConfig bot = requireBot(request == null ? null : request.getBotId(), currentUserId, admin);
         String text = requireText(request.getContent());
         List<NotificationTarget> targets = requireTargets(request.getNotificationList());
+        Task relatedTask = resolveAccessibleTask(request.getTaskId(), currentUserId, admin);
         // 逐群串行发送时，20 个群 × 单次超时就能超过前端的 30 秒；这里按有界并发发，结果顺序不变
         List<Supplier<QqPushResultVO>> tasks = new ArrayList<>(targets.size());
         for (NotificationTarget target : targets) {
-            tasks.add(() -> pushToGroup(bot.getId(), target, text));
+            tasks.add(() -> pushToGroup(bot, relatedTask, currentUserId, target, text));
         }
         return runBounded(tasks);
+    }
+
+    private Task resolveAccessibleTask(Integer taskId, Integer currentUserId, boolean admin) {
+        if (taskId == null) {
+            return null;
+        }
+        Task candidate = getById(taskId);
+        if (candidate == null) {
+            return null;
+        }
+        if (!admin && !Objects.equals(candidate.getCreateUserId(), currentUserId)) {
+            return null;
+        }
+        return candidate;
     }
 
     /**
@@ -341,15 +359,23 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     }
 
     /**
-     * 一个群失败不影响其它群，把原因带回去让页面逐条展示
+     * 一个群失败不影响其它群，把原因带回去让页面逐条展示，同时落库推送失败日志
      */
-    private QqPushResultVO pushToGroup(Integer botId, NotificationTarget target, String text) {
+    private QqPushResultVO pushToGroup(BotConfig bot, Task relatedTask, Integer currentUserId,
+                                       NotificationTarget target, String text) {
         String group = target.getNotificationGroup();
         try {
-            String messageId = qqBotApiService.sendGroupText(botId, group, target.buildContent(text));
+            String messageId = qqBotApiService.sendGroupText(bot.getId(), group, target.buildContent(text));
             return new QqPushResultVO(group, target.getGroupName(), true, messageId, null, "已发送");
         } catch (BizException e) {
+            pushFailLogService.recordTestFail(currentUserId, bot, relatedTask, target, e.getMessage());
             return new QqPushResultVO(group, target.getGroupName(), false, null, null, e.getMessage());
+        } catch (RuntimeException e) {
+            String reason = "测试推送失败：" + (StringUtils.hasText(e.getMessage())
+                    ? e.getMessage()
+                    : e.getClass().getSimpleName());
+            pushFailLogService.recordTestFail(currentUserId, bot, relatedTask, target, reason);
+            return new QqPushResultVO(group, target.getGroupName(), false, null, null, reason);
         }
     }
 

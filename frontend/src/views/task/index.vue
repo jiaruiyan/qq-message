@@ -627,7 +627,11 @@ onMounted(async () => {
 
         <!-- 通知配置的数据源是所选机器人的 QQ 凭证，所以没选机器人之前这一段整个不出现 -->
         <el-form-item v-if="form.botId" label="通知配置" prop="notificationList">
-          <NotificationTargets v-model="form.notificationList" :bot-id="form.botId" />
+          <NotificationTargets
+            v-model="form.notificationList"
+            :bot-id="form.botId"
+            :task-id="editingId"
+          />
         </el-form-item>
 
         <el-form-item label="服务器组" prop="serverGroupIdList">

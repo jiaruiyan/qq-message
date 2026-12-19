@@ -32,8 +32,10 @@ const props = withDefaults(
     modelValue: NotificationTarget[]
     /** 当前选中的机器人，群和成员都用它的凭证去取 */
     botId?: number
+    /** 编辑中的任务 id（新建未保存时为 null），用于测试推送失败日志关联任务 */
+    taskId?: number | null
   }>(),
-  { botId: undefined },
+  { botId: undefined, taskId: null },
 )
 
 const emit = defineEmits<{ 'update:modelValue': [value: NotificationTarget[]] }>()
@@ -253,7 +255,11 @@ async function testRow(index: number) {
   }
   testingIndex.value = index
   const results = await taskApi
-    .testNotification({ botId: props.botId, notificationList: [{ ...item, notificationGroup: openid }] })
+    .testNotification({
+      botId: props.botId,
+      taskId: props.taskId ?? undefined,
+      notificationList: [{ ...item, notificationGroup: openid }],
+    })
     .catch(() => null)
   testingIndex.value = null
   if (!results?.length) return
@@ -277,7 +283,13 @@ async function testAll() {
     return
   }
   testingIndex.value = -1
-  const results = await taskApi.testNotification({ botId: props.botId, notificationList: targets }).catch(() => null)
+  const results = await taskApi
+    .testNotification({
+      botId: props.botId,
+      taskId: props.taskId ?? undefined,
+      notificationList: targets,
+    })
+    .catch(() => null)
   testingIndex.value = null
   if (!results?.length) return
   const failed = results.filter((result) => !result.success)

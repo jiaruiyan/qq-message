@@ -80,6 +80,8 @@ export interface TaskPayload {
 /** 测试推送入参，与 cn.qiufengluoyue.dto.NotificationTestRequest 对应 */
 export interface NotificationTestPayload {
   botId: number
+  /** 编辑已有任务时传入，测试失败日志可顺带关联到该任务 */
+  taskId?: number
   notificationList: NotificationTarget[]
   /** 留空则后端用默认文案 */
   content?: string
