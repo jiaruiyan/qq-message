@@ -237,12 +237,22 @@ public class TaskExecutionScheduler {
                     plainBody = buildPushBody(info, mapInfo);
                     markdownBody = buildMarkdownBody(info, mapInfo, imageUrl);
                 }
-                if (pushToTarget(task, botName, target, info, markdownBody, plainBody, imageUrl)) {
-                    // 仅该群发送成功才落库；失败的群不更新状态，下次轮询会继续单独重试该群
+                PushAttemptOutcome outcome = pushToTarget(task, botName, target, info, markdownBody, plainBody, imageUrl);
+                if (outcome == PushAttemptOutcome.PUSHED) {
+                    // 该群发送成功（含去掉 @全体成员 降级推送成功），记录已推送状态
                     taskPushStateService.recordPushed(task.getId(), info.addr(), groupOpenid, info.mapName());
+                } else if (outcome == PushAttemptOutcome.SKIP_CURRENT_MAP) {
+                    // 没有群内主动发消息权限：已记入推送失败日志表，标记当前地图不再重复发起二次推送
+                    taskPushStateService.recordSkipOnCurrentMap(task.getId(), info.addr(), groupOpenid, info.mapName());
                 }
             }
         }
+    }
+
+    private enum PushAttemptOutcome {
+        PUSHED,
+        SKIP_CURRENT_MAP,
+        RETRY_NEXT_POLL
     }
 
     private String resolveBotName(Integer botId, BotConfig bot) {
@@ -403,9 +413,9 @@ public class TaskExecutionScheduler {
         }
     }
 
-    private boolean pushToTarget(Task task, String botName, NotificationTarget target,
-                                 SteamServerQueryClient.ServerInfo info,
-                                 String markdownBody, String plainBody, String imageUrl) {
+    private PushAttemptOutcome pushToTarget(Task task, String botName, NotificationTarget target,
+                                            SteamServerQueryClient.ServerInfo info,
+                                            String markdownBody, String plainBody, String imageUrl) {
         Integer taskId = task.getId();
         Integer botId = task.getBotId();
         String groupOpenid = target.getNotificationGroup();
@@ -414,42 +424,55 @@ public class TaskExecutionScheduler {
         String plainContent = StringUtils.hasText(atPrefix) ? atPrefix + "\n" + plainBody : plainBody;
         try {
             qqBotApiService.sendGroupMarkdown(botId, groupOpenid, markdownContent, plainContent, imageUrl);
-            return true;
+            return PushAttemptOutcome.PUSHED;
         } catch (BizException e) {
-            if (Integer.valueOf(1).equals(target.getNotification())
-                    && e.getMessage() != null && e.getMessage().contains("40034142")) {
-                log.warn("群 {} @全体成员 次数超限，自动去掉 @全体成员 重试推送, taskId={}", groupOpenid, taskId);
+            if (QqBotRuntime.isNoProactiveMsgPermission(e)) {
+                log.warn("群 {} 没有主动发消息权限，不进行二次推送并记录失败日志, taskId={}, reason={}",
+                        groupOpenid, taskId, e.getMessage());
+                pushFailLogService.recordTaskFail(task, botName, target,
+                        info.addr(), info.serverName(), info.mapName(), e.getMessage());
+                return PushAttemptOutcome.SKIP_CURRENT_MAP;
+            }
+            if (Integer.valueOf(1).equals(target.getNotification()) && QqBotRuntime.isAtEveryoneError(e)) {
+                log.warn("群 {} 没有 @全体成员 权限或次数超限，自动去掉 @全体成员 降级推送, taskId={}, reason={}",
+                        groupOpenid, taskId, e.getMessage());
                 String usersOnly = target.buildAtUsersOnlyPrefix();
                 String fallbackMd = StringUtils.hasText(usersOnly) ? usersOnly + "\n" + markdownBody : markdownBody;
                 String fallbackPlain = StringUtils.hasText(usersOnly) ? usersOnly + "\n" + plainBody : plainBody;
                 try {
                     qqBotApiService.sendGroupMarkdown(botId, groupOpenid, fallbackMd, fallbackPlain, imageUrl);
-                    return true;
+                    return PushAttemptOutcome.PUSHED;
                 } catch (BizException retryEx) {
                     log.warn("定时推送降级重试仍失败, taskId={}, groupOpenid={}, reason={}",
                             taskId, groupOpenid, retryEx.getMessage());
                     pushFailLogService.recordTaskFail(task, botName, target,
                             info.addr(), info.serverName(), info.mapName(), retryEx.getMessage());
-                    return false;
+                    return QqBotRuntime.isNoProactiveMsgPermission(retryEx)
+                            ? PushAttemptOutcome.SKIP_CURRENT_MAP
+                            : PushAttemptOutcome.RETRY_NEXT_POLL;
                 } catch (RuntimeException retryEx) {
                     String reason = QqBotRuntime.describe(retryEx, "定时推送降级重试");
                     log.warn("定时推送降级重试异常, taskId={}, groupOpenid={}, reason={}",
                             taskId, groupOpenid, reason);
                     pushFailLogService.recordTaskFail(task, botName, target,
                             info.addr(), info.serverName(), info.mapName(), reason);
-                    return false;
+                    return QqBotRuntime.isNoProactiveMsgPermission(retryEx)
+                            ? PushAttemptOutcome.SKIP_CURRENT_MAP
+                            : PushAttemptOutcome.RETRY_NEXT_POLL;
                 }
             }
             log.warn("定时推送失败, taskId={}, groupOpenid={}, reason={}", taskId, groupOpenid, e.getMessage());
             pushFailLogService.recordTaskFail(task, botName, target,
                     info.addr(), info.serverName(), info.mapName(), e.getMessage());
-            return false;
+            return PushAttemptOutcome.RETRY_NEXT_POLL;
         } catch (RuntimeException e) {
             String reason = QqBotRuntime.describe(e, "定时推送");
             log.warn("定时推送异常, taskId={}, groupOpenid={}, reason={}", taskId, groupOpenid, reason);
             pushFailLogService.recordTaskFail(task, botName, target,
                     info.addr(), info.serverName(), info.mapName(), reason);
-            return false;
+            return QqBotRuntime.isNoProactiveMsgPermission(e)
+                    ? PushAttemptOutcome.SKIP_CURRENT_MAP
+                    : PushAttemptOutcome.RETRY_NEXT_POLL;
         }
     }
 }

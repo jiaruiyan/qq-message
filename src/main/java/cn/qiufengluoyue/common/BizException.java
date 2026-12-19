@@ -25,6 +25,11 @@ public class BizException extends RuntimeException {
         this(ResultCode.BIZ_ERROR, message);
     }
 
+    public BizException(String message, Throwable cause) {
+        super(message, cause);
+        this.code = ResultCode.BIZ_ERROR.getCode();
+    }
+
     public BizException(ResultCode resultCode, String message) {
         super(message);
         this.code = resultCode.getCode();

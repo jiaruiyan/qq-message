@@ -35,7 +35,10 @@ import org.springframework.util.StringUtils;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -64,6 +67,8 @@ public class QqBotRuntime {
      * 群成员接口单页最多 30 条，翻页上限防 next_cursor 异常时死循环
      */
     private static final int MEMBER_MAX_PAGES = 20;
+
+    private static final Pattern ERR_CODE_PATTERN = Pattern.compile("code=(\\d+)");
 
     @Getter
     private final Integer botId;
@@ -346,13 +351,14 @@ public class QqBotRuntime {
             log.info("机器人 [{}] 向群 {} 发送消息成功, msgId={}", botId, groupOpenid, messageId);
             return messageId;
         } catch (RuntimeException e) {
-            throw new BizException(describe(e, "发送群消息"));
+            throw new BizException(describe(e, "发送群消息"), e);
         }
     }
 
     /**
      * 往群里发一条图文消息（先上传图片拿到 file_info，再用 msg_type=7 随正文一并发送）；
-     * 无图片地址或图片上传失败时自动降级为纯文本发送，避免漏推通知。
+     * 无图片地址或仅图片上传自身失败时自动降级为纯文本发送；
+     * 若无群内主动发消息权限或群不可达，直接失败不发起二次推送。
      */
     public String sendGroupMedia(String groupOpenid, String content, String imageUrl) {
         if (!StringUtils.hasText(imageUrl)) {
@@ -364,8 +370,12 @@ public class QqBotRuntime {
             // fileType=1 表示图片
             media = currentBot.uploadGroupMediaBlocking(StringID.valueOf(groupOpenid), imageUrl.trim(), 1);
         } catch (RuntimeException e) {
+            String desc = describe(e, "上传群图片");
+            if (shouldSkipFormatFallback(e, desc)) {
+                throw new BizException(desc, e);
+            }
             log.warn("机器人 [{}] 上传群图片失败，降级为纯文本推送, group={}, reason={}",
-                    botId, groupOpenid, describe(e, "上传群图片"));
+                    botId, groupOpenid, desc);
             return sendText(groupOpenid, content);
         }
 
@@ -378,13 +388,17 @@ public class QqBotRuntime {
             log.info("机器人 [{}] 向群 {} 发送图文消息成功, msgId={}", botId, groupOpenid, messageId);
             return messageId;
         } catch (RuntimeException e) {
-            throw new BizException(describe(e, "发送群图文消息"));
+            throw new BizException(describe(e, "发送群图文消息"), e);
         }
     }
 
     /**
      * 往群里发一条原生 Markdown 消息（msg_type=2）；
-     * 若平台拒绝 Markdown 或图片域名未报备（除 40034142 全员配额外），自动降级为 msg_type=7 图文消息。
+     * <ul>
+     *     <li>若因无 @全体成员 权限或次数超限失败：直接抛给上层去掉 @全体成员 后降级重推；</li>
+     *     <li>若因无群内主动发消息权限或机器人不在群内失败：直接抛出异常，不降级做二次推送；</li>
+     *     <li>若仅因平台拒绝 Markdown 模板或图片域名未报备：自动降级为 msg_type=7 图文消息。</li>
+     * </ul>
      */
     public String sendGroupMarkdown(String groupOpenid, String markdownContent,
                                     String fallbackPlainContent, String imageUrl) {
@@ -404,8 +418,8 @@ public class QqBotRuntime {
             return messageId;
         } catch (RuntimeException e) {
             String desc = describe(e, "发送群 Markdown 消息");
-            if (desc.contains("40034142")) {
-                throw new BizException(desc);
+            if (shouldSkipFormatFallback(e, desc)) {
+                throw new BizException(desc, e);
             }
             log.warn("机器人 [{}] 发送群 Markdown 失败，降级为富媒体推送, group={}, reason={}, markdown={}",
                     botId, groupOpenid, desc, markdownContent);
@@ -450,13 +464,136 @@ public class QqBotRuntime {
         return current;
     }
 
+    /**
+     * 从异常链或已格式化文案中提取 QQ 开放平台错误码，提取不到返回 null
+     */
+    public static Integer extractErrCode(Throwable error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof QQGuildApiException apiException) {
+                ErrInfo info = apiException.getInfo();
+                int code = (info != null && info.getCode() != 0) ? info.getCode() : apiException.getValue();
+                if (code != 0) {
+                    return code;
+                }
+            }
+            current = current.getCause();
+        }
+        if (error != null && StringUtils.hasText(error.getMessage())) {
+            Matcher matcher = ERR_CODE_PATTERN.matcher(error.getMessage());
+            if (matcher.find()) {
+                try {
+                    return Integer.parseInt(matcher.group(1));
+                } catch (NumberFormatException ignored) {
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 判断是否为「没有 @全体成员 权限或 @全体成员 次数超限」错误（可去掉 @全体成员 后降级重推）
+     * <ul>
+     *     <li>40034142：@全体成员 次数超限</li>
+     *     <li>40034143：@全体成员 需要群管理员权限（机器人在群内无 @全体成员 权限）</li>
+     *     <li>40034144：开发者未授权 @全体成员 权限</li>
+     * </ul>
+     */
+    public static boolean isAtEveryoneError(Throwable error) {
+        Integer code = extractErrCode(error);
+        if (code != null && (code == 40034142 || code == 40034143 || code == 40034144)) {
+            return true;
+        }
+        String text = collectMessages(error).toLowerCase(Locale.ROOT);
+        return text.contains("@全体成员")
+                || text.contains("全体成员")
+                || text.contains("@全体")
+                || text.contains("at_everyone")
+                || text.contains("at everyone")
+                || text.contains("at-everyone");
+    }
+
+    /**
+     * 判断是否为「没有群内主动发消息的权限」（包含群主动发言开关关闭、主动消息无权限或主动消息配额耗尽）：
+     * 遇到此类错误时不应做二次推送（既不降级重发，也不在同一地图周期内重复重试），直接落入推送失败日志表。
+     * <ul>
+     *     <li>40034105：群聊主动消息开关未开 / 主动消息发送失败，无权限</li>
+     *     <li>40034102：群聊或用户已关闭主动消息推送</li>
+     *     <li>40034145 / 40034146 / 304049：主动消息达到上限或被限制</li>
+     * </ul>
+     */
+    public static boolean isNoProactiveMsgPermission(Throwable error) {
+        Integer code = extractErrCode(error);
+        if (code != null && (code == 40034105 || code == 40034102
+                || code == 40034145 || code == 40034146 || code == 304049)) {
+            return true;
+        }
+        String text = collectMessages(error).toLowerCase(Locale.ROOT);
+        // 排除 Markdown 模板权限报错（如 304036 "无 markdown 模板权限"），仅匹配群主动消息/主动发言权限报错
+        if (text.contains("markdown") && !text.contains("主动")) {
+            return false;
+        }
+        return text.contains("主动消息")
+                || text.contains("主动发言")
+                || text.contains("主动发消息")
+                || text.contains("群聊主动");
+    }
+
+    /**
+     * 判断在 Markdown -> 富媒体 -> 纯文本链路中是否应跳过格式降级（避免无效的二次推送）
+     */
+    private static boolean shouldSkipFormatFallback(Throwable error, String formattedDesc) {
+        if (isAtEveryoneError(error) || isNoProactiveMsgPermission(error)) {
+            return true;
+        }
+        Integer code = extractErrCode(error);
+        if (code != null && (code == 40034101 || code == 40011201 || code == 10004 || code == 100007)) {
+            return true;
+        }
+        if (StringUtils.hasText(formattedDesc)) {
+            BizException wrapped = new BizException(formattedDesc, error);
+            return isAtEveryoneError(wrapped) || isNoProactiveMsgPermission(wrapped);
+        }
+        return false;
+    }
+
+    private static String collectMessages(Throwable error) {
+        if (error == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        Throwable current = error;
+        while (current != null) {
+            if (StringUtils.hasText(current.getMessage())) {
+                sb.append(current.getMessage()).append(' ');
+            }
+            if (current instanceof QQGuildApiException apiEx) {
+                ErrInfo info = apiEx.getInfo();
+                if (info != null && StringUtils.hasText(info.getMessage())) {
+                    sb.append(info.getMessage()).append(' ');
+                }
+                if (StringUtils.hasText(apiEx.getDescription())) {
+                    sb.append(apiEx.getDescription()).append(' ');
+                }
+            }
+            current = current.getCause();
+        }
+        return sb.toString();
+    }
+
     private static String describeCode(String scene, int errCode, String message) {
         String hint = switch (errCode) {
             case 10004 -> "AppId 对应的机器人不存在，请核对机器人配置里的 AppId";
             case 100007 -> "AppId 不合法（不是纯数字或为空），请核对机器人配置里的 AppId";
             case 11253 -> "应用无该接口访问权限（群信息/群成员等能力为白名单或内邀），需向平台运营申请";
             case 40034101 -> "机器人不在该群内，或群 openid 不属于这个机器人";
+            case 40034102 -> "群聊或用户已关闭机器人主动消息接收权限";
+            case 40034105 -> "没有群内主动发消息的权限，请由群主或管理员在群机器人资料卡中开启「机器人主动在群聊内发言」";
             case 40034142 -> "群内 @全体成员 次数已达上限，请关闭「通知全员」或明日再试";
+            case 40034143 -> "没有 @全体成员 权限（需群主将机器人设为群管理员）";
+            case 40034144 -> "应用未授权 @全体成员 权限（需在 QQ 开放平台开通权限）";
+            case 40034145, 40034146 -> "群内主动消息条数已达每日上限";
             case 40034005 -> "msg_id 已过期，被动回复只有 5 分钟窗口";
             case 40054007 -> "消息内容超出长度限制";
             case 40054010 -> "消息内容包含平台禁止的链接";

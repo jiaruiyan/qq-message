@@ -1,5 +1,6 @@
 package cn.qiufengluoyue.service.impl;
 
+import cn.qiufengluoyue.bot.QqBotRuntime;
 import cn.qiufengluoyue.common.BizException;
 import cn.qiufengluoyue.common.ResultCode;
 import cn.qiufengluoyue.dto.NotificationTarget;
@@ -359,7 +360,11 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     }
 
     /**
-     * 一个群失败不影响其它群，把原因带回去让页面逐条展示，同时落库推送失败日志
+     * 一个群失败不影响其它群，把原因带回去让页面逐条展示：
+     * <ul>
+     *     <li>若开启了「通知全员」且仅因无 @全体成员 权限或次数超限失败：自动去掉 @全体成员 降级发送；</li>
+     *     <li>若无群内主动发消息权限或其它原因导致发送失败：不做二次推送，直接记录到推送失败日志表。</li>
+     * </ul>
      */
     private QqPushResultVO pushToGroup(BotConfig bot, Task relatedTask, Integer currentUserId,
                                        NotificationTarget target, String text) {
@@ -368,14 +373,35 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
             String messageId = qqBotApiService.sendGroupText(bot.getId(), group, target.buildContent(text));
             return new QqPushResultVO(group, target.getGroupName(), true, messageId, null, "已发送");
         } catch (BizException e) {
+            if (!QqBotRuntime.isNoProactiveMsgPermission(e)
+                    && Integer.valueOf(1).equals(target.getNotification())
+                    && QqBotRuntime.isAtEveryoneError(e)) {
+                try {
+                    String messageId = qqBotApiService.sendGroupText(
+                            bot.getId(), group, target.buildUsersOnlyContent(text));
+                    return new QqPushResultVO(group, target.getGroupName(), true, messageId, null,
+                            "无 @全体成员 权限或次数超限，已自动去掉 @全体成员 降级发送");
+                } catch (BizException retryEx) {
+                    pushFailLogService.recordTestFail(currentUserId, bot, relatedTask, target, retryEx.getMessage());
+                    return new QqPushResultVO(group, target.getGroupName(), false, null,
+                            QqBotRuntime.extractErrCode(retryEx), retryEx.getMessage());
+                } catch (RuntimeException retryEx) {
+                    String reason = QqBotRuntime.describe(retryEx, "测试推送降级重试");
+                    pushFailLogService.recordTestFail(currentUserId, bot, relatedTask, target, reason);
+                    return new QqPushResultVO(group, target.getGroupName(), false, null,
+                            QqBotRuntime.extractErrCode(retryEx), reason);
+                }
+            }
             pushFailLogService.recordTestFail(currentUserId, bot, relatedTask, target, e.getMessage());
-            return new QqPushResultVO(group, target.getGroupName(), false, null, null, e.getMessage());
+            return new QqPushResultVO(group, target.getGroupName(), false, null,
+                    QqBotRuntime.extractErrCode(e), e.getMessage());
         } catch (RuntimeException e) {
             String reason = "测试推送失败：" + (StringUtils.hasText(e.getMessage())
                     ? e.getMessage()
                     : e.getClass().getSimpleName());
             pushFailLogService.recordTestFail(currentUserId, bot, relatedTask, target, reason);
-            return new QqPushResultVO(group, target.getGroupName(), false, null, null, reason);
+            return new QqPushResultVO(group, target.getGroupName(), false, null,
+                    QqBotRuntime.extractErrCode(e), reason);
         }
     }
 

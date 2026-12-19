@@ -65,6 +65,20 @@ public class TaskPushStateServiceImpl extends ServiceImpl<TaskPushStateMapper, T
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void recordSkipOnCurrentMap(Integer taskId, String serverAddr, String groupOpenid, String currentMap) {
+        if (taskId == null || !StringUtils.hasText(serverAddr)
+                || !StringUtils.hasText(groupOpenid) || !StringUtils.hasText(currentMap)) {
+            return;
+        }
+        String normalizedAddr = serverAddr.trim();
+        String normalizedGroup = groupOpenid.trim();
+        String normalizedMap = currentMap.trim();
+        TaskPushState state = findState(taskId, normalizedAddr, normalizedGroup);
+        upsertLastMap(state, taskId, normalizedAddr, normalizedGroup, normalizedMap, false);
+    }
+
+    @Override
     public void clearByTaskId(Integer taskId) {
         if (taskId == null) {
             return;

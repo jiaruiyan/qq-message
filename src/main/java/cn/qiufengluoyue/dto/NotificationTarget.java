@@ -80,4 +80,12 @@ public class NotificationTarget {
         String prefix = buildAtPrefix();
         return prefix.isEmpty() ? text : prefix + " " + text;
     }
+
+    /**
+     * 拼装去掉 @全体成员、仅保留 @ 指定成员的群消息正文（用于无 @全体成员 权限或次数超限时的降级推送）
+     */
+    public String buildUsersOnlyContent(String text) {
+        String prefix = buildAtUsersOnlyPrefix();
+        return prefix.isEmpty() ? text : prefix + " " + text;
+    }
 }

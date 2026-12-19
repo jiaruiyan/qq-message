@@ -29,9 +29,15 @@ public interface TaskPushStateService extends IService<TaskPushState> {
                        String currentMap, Collection<String> targetMaps);
 
     /**
-     * 某群推送成功后记录本次已推送的地图与时间（该群推送失败时不要调用，以便下次轮询仅重试失败的群）
+     * 某群推送成功后记录本次已推送的地图与时间（该群临时网络故障失败时不要调用，以便下次轮询重试）
      */
     void recordPushed(Integer taskId, String serverAddr, String groupOpenid, String pushedMap);
+
+    /**
+     * 某群因「没有群内主动发消息的权限」失败时，仅将 {@code last_map} 更新为当前地图（不更新 {@code last_push_map} / {@code last_push_time}），
+     * 从而在当前地图周期内不再重复发起二次推送；待服务器切到其他地图后再切回目标地图时才会重新尝试。
+     */
+    void recordSkipOnCurrentMap(Integer taskId, String serverAddr, String groupOpenid, String currentMap);
 
     /**
      * 清理指定任务的推送状态（如任务被删除时）
