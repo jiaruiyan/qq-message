@@ -81,6 +81,13 @@ docker compose logs -f
 
 > **默认管理员账号**：首次初始化数据库时会自动创建管理员账号 `admin`，默认密码为 `admin`（由 [V0.0.4__init_admin.sql](src/main/resources/db/migration/V0.0.4__init_admin.sql) 自动写入）。登录后请点击页面右上角头像，通过**修改密码**及时修改默认密码。
 
+### 首次使用流程
+
+1. **配置个人参数（配置设置）**：进入左侧菜单 **「配置设置」**，填写当前账号的 **Steam Web API Key**（API 基地址默认为 `https://api.steampowered.com`，如有需要可改为自建反代或配置 HTTP 代理）及可选的 **腾讯云 COS** 参数。密钥类字段只写不回显，留空保存将保留原值；任务执行时会按任务创建人各自的配置查服与展示图片。
+2. **管理用户（仅管理员）**：管理员可在左侧菜单 **「用户管理」** 中查看用户列表并新建普通用户或管理员账号。
+3. **配置机器人与服务器组**：在 **「机器人配置」** 录入 QQ 开放平台的 `AppId` 与 `AppSecret` 并启用；在 **「服务器组配置」** 维护需要监控的 CS2 服务器 IP。
+4. **维护地图字典与创建任务**：在 **「地图信息」** 录入目标地图（未配置腾讯云 COS 时无法上传图片但不影响保存，推送时不展示图片）；最后在 **「任务」** 中绑定机器人、服务器组/IP、目标地图与推送群即可。
+
 ---
 
 ## 三、环境变量说明
@@ -95,26 +102,26 @@ docker compose logs -f
 
 ### 2. Steam Web API 与腾讯云 COS 配置（页面「配置设置」中按用户维护）
 
-> 已迁移至系统页面 **「配置设置」** 中按登录用户独立配置，不再通过环境变量全局配置：
-> - **Steam Web API**：在 [Steam 官方申请页面](https://steamcommunity.com/dev/apikey) 获取 API Key，API 基地址默认 `https://api.steampowered.com`（支持填入自建反代域名及可选 HTTP 代理）。
-> - **腾讯云 COS**：可选配置；未配置时不影响创建/保存地图，仅无法上传地图图片（推送时不展示图片）。
+> 已迁移至系统页面 **「配置设置」** 中按登录用户独立配置，不再通过环境变量全局配置（密钥类字段只写不回显，留空保存保留原值）：
+> - **Steam Web API**：在 [Steam 官方申请页面](https://steamcommunity.com/dev/apikey) 获取 `Steam API Key`，`API 基地址` 默认为 `https://api.steampowered.com`（支持填入自建反代域名及可选 HTTP 代理）。
+> - **腾讯云 COS**：可选配置；未配置时在「地图信息」页面无法上传图片，但不影响正常保存地图与定时推送（推送时不展示图片）。
 
 **腾讯云 COS 获取与配置步骤：**
 
-1. **创建存储桶并获取 `COS_BUCKET` / `COS_REGION` / `COS_BASE_URL`**
+1. **创建存储桶并获取「存储桶名称 / 所属地域 / 公网访问域名」**
    - 登录 [腾讯云 COS 控制台](https://console.cloud.tencent.com/cos) → **存储桶列表** → **创建存储桶**。
-   - **访问权限**建议选择 **公有读私有写**（用于前端展示与 QQ 群消息推送展示地图图片）。
+   - **访问权限**建议选择 **公有读私有写**（用于前端预览与 QQ 群消息推送展示地图图片）。
    - 创建后进入存储桶 **概览** 页：
-     - **存储桶名称** 即 `COS_BUCKET`（格式类似 `qq-message-1250000000`，必须带 `-APPID` 后缀）。
-     - **所属地域** 括号内的英文标识即 `COS_REGION`（例如 `ap-beijing`、`ap-shanghai`、`ap-guangzhou`）。
-     - **访问域名**（`https://<存储桶名称>.cos.<地域>.myqcloud.com`，或你自己绑定的自定义 CDN 域名）即 `COS_BASE_URL`（**末尾不要带 `/`**）。
+     - **存储桶名称**：格式为「桶名-APPID」，例如 `cos-1256088358`。
+     - **所属地域**：括号内的英文标识，例如 `ap-beijing`、`ap-shanghai`、`ap-guangzhou`。
+     - **公网访问域名**：`https://<存储桶名称>.cos.<地域>.myqcloud.com`，或你绑定的自定义 CDN 域名（**末尾不要带 `/`**）。
 2. **配置跨域访问 CORS（重要，否则前端上传图片会失败）**
    - 在存储桶左侧菜单进入 **安全管理 → 跨域访问 CORS 设置 → 添加规则**：
      - **来源 Origin**：填写你的系统访问域名/地址（例如 `http://你的服务器IP:8080`，或测试阶段填 `*`）。
      - **操作 Methods**：至少勾选 `GET`、`PUT`、`HEAD`。
      - **Allow-Headers**：填 `*`。
      - **Expose-Headers**：填 `ETag`。
-3. **获取 `COS_SECRET_ID` 与 `COS_SECRET_KEY`**
+3. **获取「SecretId」与「SecretKey」**
    - 登录 [腾讯云访问管理 CAM](https://console.cloud.tencent.com/cam/capi) → **API 密钥管理**，查看或新建密钥获取 `SecretId` 与 `SecretKey`。
    - 生产环境建议在 CAM 新建子用户，仅授予 COS 对应存储桶的读写权限后再生成子用户密钥。
 
