@@ -34,12 +34,7 @@ RUN microdnf install -y java-21-openjdk-headless && microdnf clean all
 
 ENV TZ=Asia/Shanghai \
     JAVA_OPTS="" \
-    LOG_FILE=/app/logs/qq-message.log \
-    STEAM_API_BASE_URL="https://api.steampowered.com" \
-    STEAM_API_TIMEOUT_MS="30000" \
-    COS_REGION="ap-beijing" \
-    COS_KEY_PREFIX="qq-message" \
-    COS_UPLOAD_EXPIRE_SECONDS="600"
+    LOG_FILE=/app/logs/qq-message.log
 
 # 单独创建 logs 目录，便于宿主机挂载持久化日志；内置 MySQL 数据目录为 /var/lib/mysql
 RUN mkdir -p /app/logs /var/lib/mysql /var/run/mysqld

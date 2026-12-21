@@ -18,6 +18,7 @@ import {
 } from '@/api/map'
 import { RequestError } from '@/util/request'
 import { authApi, type UserInfo } from '@/api/common/auth'
+import { userConfigApi } from '@/api/user-config'
 import { GAME_TYPES, gameLabel } from '@/util/game'
 
 /** 图片大小上限；签名接口只校验类型，体积在浏览器这边先挡 */
@@ -74,6 +75,7 @@ const uploading = ref(false)
 const formRef = ref<FormInstance>()
 const editingId = ref<number | null>(null)
 const previewUrl = ref('')
+const cosConfigured = ref(true)
 
 const form = reactive<MapInfoPayload>({
   name: '',
@@ -102,9 +104,23 @@ function resetForm() {
   formRef.value?.clearValidate()
 }
 
+async function refreshCosStatus() {
+  const cfg = await userConfigApi.current().catch(() => null)
+  if (cfg) {
+    cosConfigured.value = cfg.cosConfigured
+  }
+}
+
+function handleUploadAreaClick() {
+  if (!cosConfigured.value) {
+    ElMessage.warning('腾讯云 COS 未配置，无法上传图片，请先前往「配置设置」完成配置（不影响保存地图，推送时将不展示图片）')
+  }
+}
+
 function openCreate() {
   editingId.value = null
   resetForm()
+  void refreshCosStatus()
   dialogVisible.value = true
 }
 
@@ -117,6 +133,7 @@ function openEdit(row: MapInfoItem) {
     gameType: row.gameType,
   })
   previewUrl.value = row.imageUrl
+  void refreshCosStatus()
   dialogVisible.value = true
 }
 
@@ -216,6 +233,7 @@ onMounted(async () => {
     authApi.me().then((u) => {
       currentUser.value = u
     }, () => null),
+    refreshCosStatus(),
   ])
 })
 </script>
@@ -348,24 +366,31 @@ onMounted(async () => {
           </el-select>
         </el-form-item>
         <el-form-item label="地图图片" prop="imageKey">
-          <el-upload
-            class="map__upload"
-            :show-file-list="false"
-            accept="image/*"
-            :disabled="uploading"
-            :http-request="uploadImage"
-          >
-            <div v-if="previewUrl" class="map__pic">
-              <img :src="previewUrl" alt="地图图片" />
-              <div class="map__pic-mask">点击更换</div>
-            </div>
-            <div v-else v-loading="uploading" class="map__pic map__pic--empty">
-              <el-icon><Plus /></el-icon>
-              <span>{{ uploading ? '上传中' : '上传图片' }}</span>
-            </div>
-          </el-upload>
+          <div @click="handleUploadAreaClick">
+            <el-upload
+              class="map__upload"
+              :show-file-list="false"
+              accept="image/*"
+              :disabled="uploading || !cosConfigured"
+              :http-request="uploadImage"
+            >
+              <div v-if="previewUrl" class="map__pic">
+                <img :src="previewUrl" alt="地图图片" />
+                <div class="map__pic-mask">点击更换</div>
+              </div>
+              <div v-else v-loading="uploading" class="map__pic map__pic--empty">
+                <el-icon><Plus /></el-icon>
+                <span>{{ uploading ? '上传中' : '上传图片' }}</span>
+              </div>
+            </el-upload>
+          </div>
           <div class="map__hint">
-            选填；支持 jpg / jpeg / png / webp / gif，不超过 5MB，不传则显示「暂无图片」。
+            <template v-if="!cosConfigured">
+              腾讯云 COS 未配置，无法上传图片（不影响保存地图，推送时不展示图片）。
+            </template>
+            <template v-else>
+              选填；支持 jpg / jpeg / png / webp / gif，不超过 5MB，不传则显示「暂无图片」。
+            </template>
           </div>
         </el-form-item>
       </el-form>

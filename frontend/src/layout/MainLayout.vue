@@ -4,7 +4,7 @@ import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
-import { AlarmClock, ArrowDown, ChatDotRound, Cpu, House, Lock, MapLocation, Monitor, SwitchButton, Warning } from '@element-plus/icons-vue'
+import { AlarmClock, ArrowDown, ChatDotRound, Cpu, House, Lock, MapLocation, Monitor, Setting, SwitchButton, User, Warning } from '@element-plus/icons-vue'
 import { authApi, type UserInfo } from '@/api/common/auth'
 import { useTokenStore } from '@/store/token'
 import UserAvatar from '@/components/UserAvatar.vue'
@@ -23,15 +23,22 @@ interface NavItem {
  * 菜单项对所有登录用户可见；机器人配置和任务的数据范围都由后端按登录人收口，
  * 管理员拿到全部、普通用户只拿到自己创建的，所以这里不需要按角色隐藏入口。
  */
-const navItems: NavItem[] = [
-  { path: '/', label: '首页', icon: House },
-  { path: '/bot-config', label: '机器人配置', icon: Cpu },
-  { path: '/server-group', label: '服务器组配置', icon: Monitor },
-  { path: '/task', label: '任务', icon: AlarmClock },
-  { path: '/push-fail-log', label: '推送失败日志', icon: Warning },
-  // 地图字典全局共享，普通用户也要能进来查图；写按钮在页面里按管理员角色隐藏
-  { path: '/map', label: '地图信息', icon: MapLocation },
-]
+const navItems = computed<NavItem[]>(() => {
+  const items: NavItem[] = [
+    { path: '/', label: '首页', icon: House },
+    { path: '/bot-config', label: '机器人配置', icon: Cpu },
+    { path: '/server-group', label: '服务器组配置', icon: Monitor },
+    { path: '/task', label: '任务', icon: AlarmClock },
+    { path: '/push-fail-log', label: '推送失败日志', icon: Warning },
+    // 地图字典全局共享，普通用户也要能进来查图；写按钮在页面里按管理员角色隐藏
+    { path: '/map', label: '地图信息', icon: MapLocation },
+    { path: '/user-config', label: '配置设置', icon: Setting },
+  ]
+  if (user.value?.admin) {
+    items.push({ path: '/user', label: '用户管理', icon: User })
+  }
+  return items
+})
 
 /** 展开 / 收起的侧边栏宽度 */
 const ASIDE_WIDTH = '220px'

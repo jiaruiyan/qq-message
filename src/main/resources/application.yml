@@ -58,27 +58,6 @@ app:
   cors:
     # 允许跨域的前端来源，逗号分隔。生产环境务必改成具体域名，如 https://a.com,https://b.com
     allowed-origins: "*"
-  # 腾讯云 COS：地图图片前端直传。文件不经过应用服务器，这里只用来签发预签名 PUT。
-  # 密钥一律用环境变量注入，不落仓库；bucket 需配 CORS，允许前端域名发 PUT。
-  cos:
-    bucket: ${COS_BUCKET:}
-    region: ${COS_REGION:ap-beijing}
-    secret-id: ${COS_SECRET_ID:}
-    secret-key: ${COS_SECRET_KEY:}
-    # 图片访问域名（自定义 CDN 或桶默认域名），末尾不要带 /
-    base-url: ${COS_BASE_URL:}
-    # 对象 key 前缀，最终路径为 {prefix}/{yyyyMMdd}/{uuid}.{ext}
-    key-prefix: ${COS_KEY_PREFIX:qq-message}
-    # 预签名有效期（秒）
-    upload-expire-seconds: ${COS_UPLOAD_EXPIRE_SECONDS:600}
-  # Steam Web API：用于定时查询 CS2 服务器当前地图与在线人数
-  steam:
-    api-key: ${STEAM_API_KEY:}
-    base-url: ${STEAM_API_BASE_URL:https://api.steampowered.com}
-    timeout-ms: ${STEAM_API_TIMEOUT_MS:30000}
-    # 仅给 Steam Web API 单独走本地 HTTP 代理（不影响 QQ 机器人直连），不用时留空
-    proxy-host: ${STEAM_PROXY_HOST:}
-    proxy-port: ${STEAM_PROXY_PORT:}
 
 # QQ 机器人开放平台调用配置（Simple Robot / simbot 读取，见 bot/QqBotRuntimeManager）
 qq:

@@ -66,6 +66,18 @@ const router = createRouter({
       meta: { title: '推送失败日志', requiresAuth: true },
     },
     {
+      path: '/user-config',
+      name: 'user-config',
+      component: () => import('@/views/user-config/index.vue'),
+      meta: { title: '配置设置', requiresAuth: true },
+    },
+    {
+      path: '/user',
+      name: 'user',
+      component: () => import('@/views/user/index.vue'),
+      meta: { title: '用户管理', requiresAuth: true },
+    },
+    {
       path: '/:pathMatch(.*)*',
       name: 'not-found',
       component: () => import('@/views/common/not-found/index.vue'),

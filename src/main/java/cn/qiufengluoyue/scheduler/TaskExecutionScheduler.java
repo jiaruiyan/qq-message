@@ -198,7 +198,8 @@ public class TaskExecutionScheduler {
         Boolean botReady = null;
         String botNotReadyReason = null;
 
-        List<SteamServerQueryClient.ServerInfo> servers = queryServersConcurrently(task.getGameType(), serverIps);
+        List<SteamServerQueryClient.ServerInfo> servers = queryServersConcurrently(
+                task.getCreateUserId(), task.getGameType(), serverIps);
         for (SteamServerQueryClient.ServerInfo info : servers) {
             if (!StringUtils.hasText(info.mapName())) {
                 continue;
@@ -233,7 +234,7 @@ public class TaskExecutionScheduler {
                 }
                 if (plainBody == null) {
                     mapInfo = findMapInfo(task.getGameType(), info.mapName());
-                    imageUrl = mapInfo == null ? "" : cosStorageService.accessUrlOf(mapInfo.getImageKey());
+                    imageUrl = mapInfo == null ? "" : cosStorageService.accessUrlOf(task.getCreateUserId(), mapInfo.getImageKey());
                     plainBody = buildPushBody(info, mapInfo);
                     markdownBody = buildMarkdownBody(info, mapInfo, imageUrl);
                 }
@@ -277,7 +278,9 @@ public class TaskExecutionScheduler {
     /**
      * 按主机 IP 去重合并后用虚拟线程并发查服（同一 IP 配了多个端口时只打一次 Steam API，再按端口过滤）
      */
-    private List<SteamServerQueryClient.ServerInfo> queryServersConcurrently(Integer gameType, Set<String> serverIps) {
+    private List<SteamServerQueryClient.ServerInfo> queryServersConcurrently(Integer userId,
+                                                                           Integer gameType,
+                                                                           Set<String> serverIps) {
         Map<String, HostQueryTarget> grouped = new LinkedHashMap<>();
         for (String rawAddr : serverIps) {
             if (!StringUtils.hasText(rawAddr)) {
@@ -303,7 +306,7 @@ public class TaskExecutionScheduler {
                         permits.acquire();
                         try {
                             List<SteamServerQueryClient.ServerInfo> raw =
-                                    serverQueryClient.query(gameType, entry.getKey());
+                                    serverQueryClient.query(userId, gameType, entry.getKey());
                             HostQueryTarget filter = entry.getValue();
                             if (filter.queryAllPorts) {
                                 return raw;

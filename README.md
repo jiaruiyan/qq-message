@@ -32,12 +32,6 @@ docker run -d \
   -p 8080:8080 \
   -v $(pwd)/logs:/app/logs \
   -v $(pwd)/mysql:/var/lib/mysql \
-  -e STEAM_API_KEY="你的SteamApiKey" \
-  -e COS_BUCKET="你的存储桶名称" \
-  -e COS_REGION="ap-beijing" \
-  -e COS_SECRET_ID="你的腾讯云SecretId" \
-  -e COS_SECRET_KEY="你的腾讯云SecretKey" \
-  -e COS_BASE_URL="https://你的图片访问域名" \
   qiufengluoyue/qq-message:latest
 ```
 
@@ -52,12 +46,6 @@ docker run -d \
   -e DB_URL="jdbc:mysql://你的数据库IP:3306/qq_message?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&nullCatalogMeansCurrent=true" \
   -e DB_USERNAME="root" \
   -e DB_PASSWORD="你的数据库密码" \
-  -e STEAM_API_KEY="你的SteamApiKey" \
-  -e COS_BUCKET="你的存储桶名称" \
-  -e COS_REGION="ap-beijing" \
-  -e COS_SECRET_ID="你的腾讯云SecretId" \
-  -e COS_SECRET_KEY="你的腾讯云SecretKey" \
-  -e COS_BASE_URL="https://你的图片访问域名" \
   qiufengluoyue/qq-message:latest
 ```
 
@@ -80,12 +68,6 @@ services:
       # DB_URL: "jdbc:mysql://你的数据库IP:3306/qq_message?serverTimezone=Asia/Shanghai&useUnicode=true&characterEncoding=utf-8&nullCatalogMeansCurrent=true"
       # DB_USERNAME: "root"
       # DB_PASSWORD: "你的数据库密码"
-      STEAM_API_KEY: "你的SteamApiKey"
-      COS_BUCKET: "你的存储桶名称"
-      COS_REGION: "ap-beijing"
-      COS_SECRET_ID: "你的腾讯云SecretId"
-      COS_SECRET_KEY: "你的腾讯云SecretKey"
-      COS_BASE_URL: "https://你的图片访问域名"
 ```
 
 启动与查看日志：
@@ -111,27 +93,11 @@ docker compose logs -f
 | `DB_USERNAME` | 否 | `root` | 数据库用户名 |
 | `DB_PASSWORD` | 否 | 空 | 数据库密码（内置 MySQL 首次初始化时若配置了此值，会同步设为内置 `root` 密码） |
 
-### 2. Steam Web API 配置（定时查服必填）
+### 2. Steam Web API 与腾讯云 COS 配置（页面「配置设置」中按用户维护）
 
-| 变量名 | 是否必填 | 默认值 | 说明与获取入口 |
-| --- | --- | --- | --- |
-| `STEAM_API_KEY` | 是 | 空 | Steam Web API 密钥；[前往 Steam 官方申请页面](https://steamcommunity.com/dev/apikey) |
-| `STEAM_API_BASE_URL` | 否 | `https://api.steampowered.com` | Steam API 基地址；若部署机器无法直连，可替换为自建反代域名 |
-| `STEAM_API_TIMEOUT_MS` | 否 | `30000` | 单次查服 HTTP 请求超时（毫秒） |
-| `STEAM_PROXY_HOST` | 否 | 空 | 可选：仅给 Steam 请求单独走 HTTP 代理的主机地址（不影响 QQ 机器人直连） |
-| `STEAM_PROXY_PORT` | 否 | 空 | 可选：HTTP 代理端口（与 `STEAM_PROXY_HOST` 同时配置生效） |
-
-### 3. 腾讯云 COS 配置（地图图片上传与展示必填）
-
-| 变量名 | 是否必填 | 默认值 | 说明与获取入口 |
-| --- | --- | --- | --- |
-| `COS_BUCKET` | 是 | 空 | 对象存储桶名称（格式如 `xxx-1250000000`）；需在桶内配置 CORS 允许前端域名 `PUT`；[前往腾讯云 COS 控制台](https://console.cloud.tencent.com/cos) |
-| `COS_REGION` | 否 | `ap-beijing` | 存储桶所属地域（如 `ap-beijing`、`ap-guangzhou`）；[查看地域列表](https://console.cloud.tencent.com/cos) |
-| `COS_SECRET_ID` | 是 | 空 | 腾讯云 API 密钥 SecretId；[前往腾讯云访问管理 CAM](https://console.cloud.tencent.com/cam/capi) |
-| `COS_SECRET_KEY` | 是 | 空 | 腾讯云 API 密钥 SecretKey；[前往腾讯云访问管理 CAM](https://console.cloud.tencent.com/cam/capi) |
-| `COS_BASE_URL` | 是 | 空 | 图片公网访问域名（自定义 CDN 域名或桶默认域名，末尾不要带 `/`） |
-| `COS_KEY_PREFIX` | 否 | `qq-message` | 上传到 COS 的对象路径前缀 |
-| `COS_UPLOAD_EXPIRE_SECONDS` | 否 | `600` | 前端直传预签名 URL 有效期（秒，后端上限 3600） |
+> 已迁移至系统页面 **「配置设置」** 中按登录用户独立配置，不再通过环境变量全局配置：
+> - **Steam Web API**：在 [Steam 官方申请页面](https://steamcommunity.com/dev/apikey) 获取 API Key，API 基地址默认 `https://api.steampowered.com`（支持填入自建反代域名及可选 HTTP 代理）。
+> - **腾讯云 COS**：可选配置；未配置时不影响创建/保存地图，仅无法上传地图图片（推送时不展示图片）。
 
 **腾讯云 COS 获取与配置步骤：**
 
@@ -152,7 +118,7 @@ docker compose logs -f
    - 登录 [腾讯云访问管理 CAM](https://console.cloud.tencent.com/cam/capi) → **API 密钥管理**，查看或新建密钥获取 `SecretId` 与 `SecretKey`。
    - 生产环境建议在 CAM 新建子用户，仅授予 COS 对应存储桶的读写权限后再生成子用户密钥。
 
-### 4. QQ 机器人与运行参数（可选）
+### 3. QQ 机器人与运行参数（可选）
 
 | 变量名 | 是否必填 | 默认值 | 说明 |
 | --- | --- | --- | --- |

@@ -15,7 +15,7 @@ import cn.qiufengluoyue.vo.MapImageUploadVO;
 public interface CosStorageService {
 
     /**
-     * 给一张地图图片签发预签名 PUT
+     * 给一张地图图片签发预签名 PUT（使用当前登录用户的 COS 配置）
      *
      * @param fileName    原始文件名，用来取扩展名
      * @param contentType 浏览器给的文件类型，必须是 image/*
@@ -26,4 +26,9 @@ public interface CosStorageService {
      * 根据对象 key 拼接当前可访问的图片地址；未配置 base-url 或 key 为空时返回空串
      */
     String accessUrlOf(String key);
+
+    /**
+     * 按指定用户的 COS 配置拼接可访问的图片地址（后台任务等无登录态场景使用）
+     */
+    String accessUrlOf(Integer userId, String key);
 }

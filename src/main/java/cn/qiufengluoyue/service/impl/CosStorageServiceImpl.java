@@ -1,8 +1,10 @@
 package cn.qiufengluoyue.service.impl;
 
+import cn.dev33.satoken.stp.StpUtil;
 import cn.qiufengluoyue.common.BizException;
-import cn.qiufengluoyue.config.CosProperties;
+import cn.qiufengluoyue.po.UserConfig;
 import cn.qiufengluoyue.service.CosStorageService;
+import cn.qiufengluoyue.service.UserConfigService;
 import cn.qiufengluoyue.vo.MapImageUploadVO;
 import com.qcloud.cos.COSClient;
 import com.qcloud.cos.ClientConfig;
@@ -11,6 +13,7 @@ import com.qcloud.cos.http.HttpMethodName;
 import com.qcloud.cos.model.GeneratePresignedUrlRequest;
 import com.qcloud.cos.region.Region;
 import jakarta.annotation.PreDestroy;
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -22,92 +25,121 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * <p>
  * 腾讯云 COS 服务实现：只签发前端直传用的预签名 PUT
  * </p>
  * <p>
- * COSClient 线程安全，构造时就建一次；配置不全时保持 null，调用签名接口直接报业务错误，
- * 不影响应用启动和其它模块。
+ * 读取当前用户的数据库配置（{@code user_config}）。
+ * 按凭证指纹缓存 {@link COSClient}，修改配置后无需重启即可生效。
  * </p>
  *
  * @author 索尔
  */
 @Service
+@RequiredArgsConstructor
 public class CosStorageServiceImpl implements CosStorageService {
 
-    /**
-     * 允许的图片扩展名（按对象 key 的落盘格式）；Content-Type 也必须落在 image/*
-     */
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of("jpg", "jpeg", "png", "webp", "gif");
 
-    /**
-     * Content-Type 到扩展名的兜底映射：文件名没有扩展名时用它
-     */
     private static final Map<String, String> CONTENT_TYPE_EXTENSIONS = Map.of(
             "image/jpeg", "jpg",
             "image/png", "png",
             "image/webp", "webp",
             "image/gif", "gif");
 
-    /**
-     * 有效期上限，配置写大了也不至于签出一个长期可写的地址
-     */
     private static final long MAX_EXPIRE_SECONDS = 3600L;
+    private static final String DEFAULT_REGION = "ap-beijing";
+    private static final String DEFAULT_KEY_PREFIX = "qq-message/map";
+    private static final long DEFAULT_EXPIRE_SECONDS = 600L;
 
     private static final DateTimeFormatter DAY_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMdd");
 
-    private final CosProperties properties;
+    private final UserConfigService userConfigService;
 
-    /**
-     * 未配置时为 null
-     */
-    private final COSClient cosClient;
+    private final Map<String, COSClient> clientCache = new ConcurrentHashMap<>();
 
-    public CosStorageServiceImpl(CosProperties properties) {
-        this.properties = properties;
-        this.cosClient = properties.isConfigured() ? buildClient(properties) : null;
-    }
-
-    /**
-     * COS 客户端内部持有连接池和空闲连接回收线程，应用停掉时要主动关
-     */
     @PreDestroy
     public void shutdown() {
-        if (cosClient != null) {
-            cosClient.shutdown();
-        }
+        clientCache.values().forEach(COSClient::shutdown);
+        clientCache.clear();
     }
 
     @Override
     public MapImageUploadVO signUpload(String fileName, String contentType) {
-        if (cosClient == null) {
-            throw new BizException("对象存储未配置，请先配置 COS_BUCKET / COS_REGION / COS_SECRET_ID / COS_SECRET_KEY / COS_BASE_URL 环境变量");
+        Integer userId = StpUtil.isLogin() ? StpUtil.getLoginIdAsInt() : null;
+        EffectiveCosConfig cfg = resolveForUpload(userId);
+        if (!cfg.isConfigured()) {
+            throw new BizException("对象存储未配置，请先在「配置设置」页面完善腾讯云 COS 配置");
         }
         String mime = contentType == null ? "" : contentType.trim().toLowerCase(Locale.ROOT);
         if (!mime.startsWith("image/")) {
             throw new BizException("只支持上传图片文件");
         }
         String extension = resolveExtension(fileName, mime);
-        String key = buildKey(extension);
+        String key = buildKey(cfg.keyPrefix(), extension);
 
+        COSClient client = getOrCreateClient(cfg);
         GeneratePresignedUrlRequest request =
-                new GeneratePresignedUrlRequest(properties.getBucket(), key, HttpMethodName.PUT);
-        request.setExpiration(new Date(System.currentTimeMillis() + expireSeconds() * 1000L));
+                new GeneratePresignedUrlRequest(cfg.bucket(), key, HttpMethodName.PUT);
+        request.setExpiration(new Date(System.currentTimeMillis() + expireSeconds(cfg.uploadExpireSeconds()) * 1000L));
 
-        String uploadUrl = cosClient.generatePresignedUrl(request).toString();
-        return new MapImageUploadVO(uploadUrl, accessUrlOf(key), key);
+        String uploadUrl = client.generatePresignedUrl(request).toString();
+        return new MapImageUploadVO(uploadUrl, formatAccessUrl(cfg.baseUrl(), key), key);
     }
 
-    private static COSClient buildClient(CosProperties properties) {
-        ClientConfig config = new ClientConfig(new Region(properties.getRegion()));
-        return new COSClient(new BasicCOSCredentials(properties.getSecretId(), properties.getSecretKey()), config);
+    @Override
+    public String accessUrlOf(String key) {
+        Integer userId = StpUtil.isLogin() ? StpUtil.getLoginIdAsInt() : null;
+        return accessUrlOf(userId, key);
     }
 
-    /**
-     * 先认文件名的扩展名，没有或不认识再看 Content-Type；两者都不行就拒绝
-     */
+    @Override
+    public String accessUrlOf(Integer userId, String key) {
+        if (!StringUtils.hasText(key)) {
+            return "";
+        }
+        String baseUrl = resolveBaseUrl(userId);
+        return formatAccessUrl(baseUrl, key);
+    }
+
+    private COSClient getOrCreateClient(EffectiveCosConfig cfg) {
+        String fingerprint = cfg.region() + "|" + cfg.secretId() + "|" + cfg.secretKey();
+        return clientCache.computeIfAbsent(fingerprint, k -> {
+            ClientConfig config = new ClientConfig(new Region(cfg.region()));
+            return new COSClient(new BasicCOSCredentials(cfg.secretId(), cfg.secretKey()), config);
+        });
+    }
+
+    private EffectiveCosConfig resolveForUpload(Integer userId) {
+        UserConfig uc = userConfigService.findByUserId(userId);
+        if (uc == null) {
+            return new EffectiveCosConfig(null, DEFAULT_REGION, null, null, null, DEFAULT_KEY_PREFIX, DEFAULT_EXPIRE_SECONDS);
+        }
+        return new EffectiveCosConfig(
+                trimToNull(uc.getCosBucket()),
+                firstNonBlank(uc.getCosRegion(), DEFAULT_REGION),
+                trimToNull(uc.getCosSecretId()),
+                trimToNull(uc.getCosSecretKey()),
+                trimToNull(uc.getCosBaseUrl()),
+                firstNonBlank(uc.getCosKeyPrefix(), DEFAULT_KEY_PREFIX),
+                uc.getCosUploadExpireSeconds() != null ? uc.getCosUploadExpireSeconds() : DEFAULT_EXPIRE_SECONDS
+        );
+    }
+
+    private String resolveBaseUrl(Integer userId) {
+        if (userId != null) {
+            UserConfig uc = userConfigService.findByUserId(userId);
+            if (uc != null && StringUtils.hasText(uc.getCosBaseUrl())) {
+                return uc.getCosBaseUrl().trim();
+            }
+        }
+        String anyBaseUrl = userConfigService.findAnyCosBaseUrl();
+        return StringUtils.hasText(anyBaseUrl) ? anyBaseUrl.trim() : "";
+    }
+
     private String resolveExtension(String fileName, String mime) {
         String name = fileName == null ? "" : fileName.trim();
         int dot = name.lastIndexOf('.');
@@ -124,12 +156,9 @@ public class CosStorageServiceImpl implements CosStorageService {
         throw new BizException("只支持 jpg / jpeg / png / webp / gif 格式的图片");
     }
 
-    /**
-     * 按日期分目录，避免单目录对象过多；后缀用随机 uuid，同名文件互不覆盖
-     */
-    private String buildKey(String extension) {
-        String prefix = StringUtils.hasText(properties.getKeyPrefix())
-                ? properties.getKeyPrefix().trim().replaceAll("^/+|/+$", "")
+    private String buildKey(String keyPrefix, String extension) {
+        String prefix = StringUtils.hasText(keyPrefix)
+                ? keyPrefix.trim().replaceAll("^/+|/+$", "")
                 : "";
         String day = LocalDate.now(ZoneId.systemDefault()).format(DAY_FORMATTER);
         String uuid = UUID.randomUUID().toString().replace("-", "");
@@ -137,21 +166,45 @@ public class CosStorageServiceImpl implements CosStorageService {
         return StringUtils.hasText(prefix) ? prefix + "/" + day + "/" + name : day + "/" + name;
     }
 
-    @Override
-    public String accessUrlOf(String key) {
-        if (!StringUtils.hasText(key) || !StringUtils.hasText(properties.getBaseUrl())) {
+    private String formatAccessUrl(String baseUrl, String key) {
+        if (!StringUtils.hasText(key) || !StringUtils.hasText(baseUrl)) {
             return "";
         }
-        String baseUrl = properties.getBaseUrl().trim().replaceAll("/+$", "");
+        String cleanBase = baseUrl.trim().replaceAll("/+$", "");
         String cleanKey = key.trim().replaceAll("^/+", "");
-        return baseUrl + "/" + cleanKey;
+        return cleanBase + "/" + cleanKey;
     }
 
-    private long expireSeconds() {
-        long configured = properties.getUploadExpireSeconds();
+    private long expireSeconds(long configured) {
         if (configured <= 0) {
             return 600L;
         }
         return Math.min(configured, MAX_EXPIRE_SECONDS);
+    }
+
+    private static String firstNonBlank(String primary, String fallback) {
+        return StringUtils.hasText(primary) ? primary.trim() : trimToNull(fallback);
+    }
+
+    private static String trimToNull(String value) {
+        return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    private record EffectiveCosConfig(
+            String bucket,
+            String region,
+            String secretId,
+            String secretKey,
+            String baseUrl,
+            String keyPrefix,
+            long uploadExpireSeconds
+    ) {
+        boolean isConfigured() {
+            return StringUtils.hasText(bucket)
+                    && StringUtils.hasText(region)
+                    && StringUtils.hasText(secretId)
+                    && StringUtils.hasText(secretKey)
+                    && StringUtils.hasText(baseUrl);
+        }
     }
 }
