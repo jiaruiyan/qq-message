@@ -10,7 +10,7 @@
     </parent>
     <groupId>cn.qiufengluoyue</groupId>
     <artifactId>QqMessage</artifactId>
-    <version>0.0.7</version>
+    <version>1.0.0</version>
     <name>qq-message</name>
     <description>qq消息推送</description>
     <!-- 版本管理-->
