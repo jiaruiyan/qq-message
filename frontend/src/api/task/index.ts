@@ -1,4 +1,5 @@
 import { del, get, post, put, type PageResult } from '@/util/request'
+import type { ServerTargetItem } from '@/util/addr'
 
 /** 一条通知配置，与后端 cn.qiufengluoyue.dto.NotificationTarget 对应 */
 export interface NotificationTarget {
@@ -49,8 +50,8 @@ export interface TaskItem {
   corn: string
   /** 所属游戏，cs2 = 1 */
   gameType: number
-  /** 库里存 JSON 数组，出参已经还原成字符串数组 */
-  serverIpList: string[]
+  /** 库里存 JSON 数组，出参已还原成 { addr, useSteamApi } 对象数组 */
+  serverIpList: ServerTargetItem[]
   serverGroupIdList: number[]
   serverGroupNameList: string[]
   mapNameList: string[]
@@ -73,7 +74,7 @@ export interface TaskPayload {
   enable: boolean
   corn: string
   gameType: number
-  serverIpList: string[]
+  serverIpList: ServerTargetItem[]
   serverGroupIdList: number[]
   mapNameList: string[]
   notificationList: NotificationTarget[]

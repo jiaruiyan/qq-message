@@ -87,8 +87,10 @@ logging:
   logback:
     rollingpolicy:
       max-file-size: 20MB
-      max-history: 14
+      # 滚动归档保留 30 天（约 1 个月），启动时同步清理超期历史归档
+      max-history: 30
       total-size-cap: 500MB
+      clean-history-on-start: true
   level:
     # 全局日志级别（Spring Boot 要求在 level 下用 root 指定全局，不能直接写 level: DEBUG）
     root: INFO

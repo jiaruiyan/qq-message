@@ -1,10 +1,11 @@
 import { del, get, post, put, type PageResult } from '@/util/request'
+import type { ServerTargetItem } from '@/util/addr'
 
 /** 与后端 cn.qiufengluoyue.vo.ServerGroupVO 对应 */
 export interface ServerGroupItem {
   id: number
   name: string
-  serverIpList: string[]
+  serverIpList: ServerTargetItem[]
   remark: string | null
   createUserId: number
   createTime: string | null
@@ -15,7 +16,7 @@ export interface ServerGroupItem {
 export interface ServerGroupPayload {
   id?: number | null
   name: string
-  serverIpList: string[]
+  serverIpList: ServerTargetItem[]
   remark?: string
 }
 

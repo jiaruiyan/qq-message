@@ -1,7 +1,9 @@
 package cn.qiufengluoyue.util;
 
 import cn.qiufengluoyue.dto.NotificationTarget;
+import cn.qiufengluoyue.dto.ServerTarget;
 import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONException;
 import com.alibaba.fastjson2.JSONObject;
 import org.springframework.util.StringUtils;
@@ -79,6 +81,57 @@ public final class JsonUtil {
                 .map(String::trim)
                 .filter(StringUtils::hasText)
                 .forEach(legacy::add);
+        return legacy;
+    }
+
+    /**
+     * 读取服务器地址列表（兼容新版 [{"addr":"ip:port","queryMode":"STEAM_THEN_A2S"}]、
+     * 过渡版 useSteamApi 布尔字段、历史 ["ip:port"] 纯字符串 JSON 数组以及手工分隔文本；
+     * 旧格式默认 queryMode = STEAM_THEN_A2S）。
+     */
+    public static List<ServerTarget> readServerTargets(String stored) {
+        if (!StringUtils.hasText(stored)) {
+            return new ArrayList<>();
+        }
+        String text = stored.trim();
+        if (text.startsWith("[")) {
+            try {
+                JSONArray array = JSON.parseArray(text);
+                if (array != null) {
+                    List<ServerTarget> result = new ArrayList<>(array.size());
+                    for (int i = 0; i < array.size(); i++) {
+                        Object elem = array.get(i);
+                        if (elem instanceof JSONObject obj) {
+                            String addr = obj.getString("addr");
+                            if (StringUtils.hasText(addr)) {
+                                String rawMode = obj.getString("queryMode");
+                                String mode;
+                                if (StringUtils.hasText(rawMode)) {
+                                    mode = ServerTarget.normalizeModeOrDefault(rawMode);
+                                } else if (Boolean.FALSE.equals(obj.getBoolean("useSteamApi"))) {
+                                    mode = ServerTarget.MODE_A2S_ONLY;
+                                } else {
+                                    mode = ServerTarget.MODE_STEAM_THEN_A2S;
+                                }
+                                result.add(new ServerTarget(addr.trim(), mode));
+                            }
+                        } else if (elem instanceof String str) {
+                            if (StringUtils.hasText(str)) {
+                                result.add(new ServerTarget(str.trim(), ServerTarget.MODE_STEAM_THEN_A2S));
+                            }
+                        }
+                    }
+                    return result;
+                }
+            } catch (JSONException | ClassCastException e) {
+                // 非标准 JSON 时退回下方分隔符兜底解析
+            }
+        }
+        List<ServerTarget> legacy = new ArrayList<>();
+        Arrays.stream(text.split("[\r\n,，]+"))
+                .map(String::trim)
+                .filter(StringUtils::hasText)
+                .forEach(addr -> legacy.add(new ServerTarget(addr, ServerTarget.MODE_STEAM_THEN_A2S)));
         return legacy;
     }
 

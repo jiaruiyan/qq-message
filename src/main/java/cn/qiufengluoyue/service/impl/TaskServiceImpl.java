@@ -5,6 +5,7 @@ import cn.qiufengluoyue.common.BizException;
 import cn.qiufengluoyue.common.ResultCode;
 import cn.qiufengluoyue.dto.NotificationTarget;
 import cn.qiufengluoyue.dto.NotificationTestRequest;
+import cn.qiufengluoyue.dto.ServerTarget;
 import cn.qiufengluoyue.dto.TaskRequest;
 import cn.qiufengluoyue.mapper.ServerGroupMapper;
 import cn.qiufengluoyue.mapper.TaskMapper;
@@ -18,6 +19,7 @@ import cn.qiufengluoyue.service.PushFailLogService;
 import cn.qiufengluoyue.service.QqBotApiService;
 import cn.qiufengluoyue.service.TaskService;
 import cn.qiufengluoyue.util.JsonUtil;
+import cn.qiufengluoyue.util.ServerAddrUtil;
 import cn.qiufengluoyue.vo.PageResult;
 import cn.qiufengluoyue.vo.QqGroupVO;
 import cn.qiufengluoyue.vo.QqMemberVO;
@@ -38,6 +40,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -192,7 +195,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
     @Override
     public TaskVO create(TaskRequest request, Integer currentUserId, boolean admin) {
         BotConfig bot = requireBot(request.getBotId(), currentUserId, admin);
-        List<String> serverIps = optionalIpList(request.getServerIpList());
+        List<ServerTarget> serverIps = optionalIpList(request.getServerIpList());
         List<Integer> groupIds = requireServerGroupIds(request.getServerGroupIdList(), currentUserId, admin);
         if (serverIps.isEmpty() && groupIds.isEmpty()) {
             throw new BizException("IP 列表和服务器组至少填写一项");
@@ -227,7 +230,7 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         }
         checkEditable(exists, currentUserId, admin);
         BotConfig bot = requireBot(request.getBotId(), currentUserId, admin);
-        List<String> serverIps = optionalIpList(request.getServerIpList());
+        List<ServerTarget> serverIps = optionalIpList(request.getServerIpList());
         List<Integer> groupIds = requireServerGroupIds(request.getServerGroupIdList(), currentUserId, admin);
         if (serverIps.isEmpty() && groupIds.isEmpty()) {
             throw new BizException("IP 列表和服务器组至少填写一项");
@@ -483,25 +486,34 @@ public class TaskServiceImpl extends ServiceImpl<TaskMapper, Task> implements Ta
         return names;
     }
 
-    private List<String> optionalIpList(List<String> items) {
+    private List<ServerTarget> optionalIpList(List<ServerTarget> items) {
         if (items == null || items.isEmpty()) {
             return new ArrayList<>();
         }
-        Set<String> distinct = new LinkedHashSet<>();
-        for (String item : items) {
-            String trimmed = item == null ? "" : item.trim();
+        Map<String, ServerTarget> distinct = new LinkedHashMap<>();
+        for (ServerTarget item : items) {
+            if (item == null) {
+                continue;
+            }
+            String trimmed = item.getAddr() == null ? "" : item.getAddr().trim();
             if (!StringUtils.hasText(trimmed)) {
                 continue;
             }
             if (trimmed.length() > LIST_ITEM_MAX_LENGTH) {
                 throw new BizException("IP 列表每条不能超过 " + LIST_ITEM_MAX_LENGTH + " 个字符");
             }
-            distinct.add(trimmed);
+            String normalized = ServerAddrUtil.requireIpPort(trimmed);
+            String mode = ServerTarget.parseValidModeOrNull(item.getQueryMode());
+            if (mode == null) {
+                throw new BizException("服务器地址「" + normalized + "」的查询模式不合法");
+            }
+            String key = normalized.toLowerCase(Locale.ROOT);
+            distinct.putIfAbsent(key, new ServerTarget(normalized, mode));
         }
         if (distinct.size() > LIST_MAX_ITEMS) {
             throw new BizException("IP 列表最多 " + LIST_MAX_ITEMS + " 条");
         }
-        return new ArrayList<>(distinct);
+        return new ArrayList<>(distinct.values());
     }
 
     private List<Integer> requireServerGroupIds(List<Integer> ids, Integer currentUserId, boolean admin) {

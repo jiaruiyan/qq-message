@@ -2,6 +2,7 @@ package cn.qiufengluoyue.bot;
 
 import cn.qiufengluoyue.po.UserConfig;
 import cn.qiufengluoyue.service.UserConfigService;
+import cn.qiufengluoyue.util.ServerAddrUtil;
 import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONArray;
 import com.alibaba.fastjson2.JSONObject;
@@ -10,6 +11,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.io.IOException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.InetSocketAddress;
 import java.net.ProxySelector;
 import java.net.URI;
@@ -20,6 +24,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +47,20 @@ public class SteamServerQueryClient {
     private static final int MAX_SERVERS_PER_QUERY = 100;
     private static final String DEFAULT_STEAM_BASE_URL = "https://api.steampowered.com";
     private static final int DEFAULT_STEAM_TIMEOUT_MS = 30000;
+    private static final int DEFAULT_UDP_TIMEOUT_MS = 3000;
+    private static final int UDP_BUFFER_SIZE = 4096;
+    private static final int MAX_UDP_CHALLENGE_RETRIES = 2;
+
+    /**
+     * Valve 标准 A2S_INFO 查询报文：0xFFFFFFFF + 'T'(0x54) + "Source Engine Query\0"
+     */
+    private static final byte[] A2S_INFO_REQUEST = new byte[]{
+            (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
+            0x54,
+            'S', 'o', 'u', 'r', 'c', 'e', ' ',
+            'E', 'n', 'g', 'i', 'n', 'e', ' ',
+            'Q', 'u', 'e', 'r', 'y', 0x00
+    };
 
     private static final int MAX_CACHED_HTTP_CLIENTS = 32;
 
@@ -124,6 +143,13 @@ public class SteamServerQueryClient {
                 if (hasPort && !trimmed.equalsIgnoreCase(actualAddr)) {
                     continue;
                 }
+                if (!hasPort && StringUtils.hasText(actualAddr)) {
+                    int colon = actualAddr.lastIndexOf(':');
+                    String actualHost = colon > 0 ? actualAddr.substring(0, colon).trim() : actualAddr.trim();
+                    if (!trimmed.equalsIgnoreCase(actualHost)) {
+                        continue;
+                    }
+                }
                 matched.add(new ServerInfo(
                         StringUtils.hasText(actualAddr) ? actualAddr.trim() : trimmed,
                         server.getString("name"),
@@ -139,6 +165,206 @@ public class SteamServerQueryClient {
         } catch (Exception e) {
             log.warn("调用 Steam Web API 查询服务器失败, addr={}, reason={}", trimmed, e.getMessage());
             return new QueryResult(Collections.emptyList(), "Steam API 请求异常：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 通过 Valve 标准 UDP A2S_INFO 协议直连查询单个 ip:port 服务器状态（含 CS2 0x41 Challenge 二次握手）。
+     * <p>
+     * 当 Steam Web API 返回结果中未包含目标 ip:port（如高防/BGP 转发节点或未上报 Master Server）时调用。
+     * </p>
+     */
+    public QueryResult queryByUdp(String serverAddr) {
+        return queryByUdp(serverAddr, DEFAULT_UDP_TIMEOUT_MS);
+    }
+
+    public QueryResult queryByUdp(String serverAddr, int timeoutMs) {
+        ServerAddrUtil.HostPort hp = ServerAddrUtil.parseIpPortOrNull(serverAddr);
+        if (hp == null) {
+            return new QueryResult(Collections.emptyList(),
+                    "UDP 查询地址必须为合法的 ip:port 格式：" + (serverAddr == null ? "" : serverAddr.trim()));
+        }
+        String normalizedAddr = hp.addr();
+        int effectiveTimeout = Math.max(timeoutMs, 500);
+        long startNanos = System.nanoTime();
+        int retries = 0;
+        long challengeCostMs = 0L;
+
+        try (DatagramSocket socket = new DatagramSocket()) {
+            socket.setSoTimeout(effectiveTimeout);
+            InetSocketAddress target = new InetSocketAddress(hp.ip(), hp.port());
+            if (target.isUnresolved()) {
+                return new QueryResult(Collections.emptyList(), "无法解析服务器地址（" + normalizedAddr + "）");
+            }
+
+            byte[] recvBuf = new byte[UDP_BUFFER_SIZE];
+            DatagramPacket sendPacket = new DatagramPacket(A2S_INFO_REQUEST, A2S_INFO_REQUEST.length, target);
+            socket.send(sendPacket);
+
+            DatagramPacket recvPacket = new DatagramPacket(recvBuf, recvBuf.length);
+            socket.receive(recvPacket);
+
+            while (retries < MAX_UDP_CHALLENGE_RETRIES
+                    && recvPacket.getLength() >= 9
+                    && isSinglePacketHeader(recvBuf)
+                    && recvBuf[4] == 0x41) {
+                if (retries == 0) {
+                    challengeCostMs = elapsedMillis(startNanos);
+                }
+                byte[] challengeReq = Arrays.copyOf(A2S_INFO_REQUEST, A2S_INFO_REQUEST.length + 4);
+                System.arraycopy(recvBuf, 5, challengeReq, A2S_INFO_REQUEST.length, 4);
+                socket.send(new DatagramPacket(challengeReq, challengeReq.length, target));
+                recvPacket.setLength(recvBuf.length);
+                socket.receive(recvPacket);
+                retries++;
+                challengeCostMs = elapsedMillis(startNanos) - challengeCostMs > 0 && retries > 1
+                        ? elapsedMillis(startNanos)
+                        : challengeCostMs;
+            }
+
+            long totalCostMs = elapsedMillis(startNanos);
+            int len = recvPacket.getLength();
+            if (len < 6 || !isSinglePacketHeader(recvBuf)) {
+                log.warn("UDP A2S 返回异常报文头, addr={}, len={}, challengeRetries={}, costMs={}",
+                        normalizedAddr, len, retries, totalCostMs);
+                return new QueryResult(Collections.emptyList(), "UDP 响应报文格式无效（" + normalizedAddr + "）");
+            }
+
+            ParsedA2sDetail detail = parseA2sInfoPayload(normalizedAddr, recvBuf, len);
+            if (detail == null) {
+                log.warn("UDP A2S 报文解析失败, addr={}, type=0x{}, challengeRetries={}, costMs={}",
+                        normalizedAddr, String.format("%02X", recvBuf[4]), retries, totalCostMs);
+                return new QueryResult(Collections.emptyList(), "UDP 响应报文解析失败（" + normalizedAddr + "）");
+            }
+
+            ServerInfo parsed = detail.serverInfo();
+            log.info("UDP A2S 查询成功, addr={}, name={}, map={}, players={}/{}(bots={}), protocol={}, version={}, challengeRetries={}, challengeCostMs={}, totalCostMs={}",
+                    normalizedAddr, parsed.serverName(), parsed.mapName(),
+                    parsed.players(), parsed.maxPlayers(), detail.bots(),
+                    detail.protocol(), detail.version(),
+                    retries, challengeCostMs, totalCostMs);
+            return new QueryResult(List.of(parsed), null);
+        } catch (IOException e) {
+            long costMs = elapsedMillis(startNanos);
+            log.warn("UDP A2S 查询失败, addr={}, challengeRetries={}, costMs={}, reason={}",
+                    normalizedAddr, retries, costMs, e.getMessage());
+            return new QueryResult(Collections.emptyList(),
+                    "未查到在线服务器（" + normalizedAddr + "，UDP 查询失败：" + e.getMessage() + "）");
+        }
+    }
+
+    private static long elapsedMillis(long startNanos) {
+        return (System.nanoTime() - startNanos) / 1_000_000L;
+    }
+
+    private static boolean isSinglePacketHeader(byte[] buf) {
+        return buf[0] == (byte) 0xFF
+                && buf[1] == (byte) 0xFF
+                && buf[2] == (byte) 0xFF
+                && buf[3] == (byte) 0xFF;
+    }
+
+    private static ParsedA2sDetail parseA2sInfoPayload(String normalizedAddr, byte[] buf, int len) {
+        ByteCursor cursor = new ByteCursor(buf, 5, len);
+        byte headerType = buf[4];
+        if (headerType == 0x49) {
+            // Source / CS2 A2S_INFO 响应 (0x49 = 'I')
+            int protocol = cursor.readUnsignedByte();
+            if (protocol < 0) {
+                return null;
+            }
+            String serverName = cursor.readCString();
+            String mapName = cursor.readCString();
+            String folder = cursor.readCString();
+            String game = cursor.readCString();
+            if (serverName == null || mapName == null || folder == null || game == null) {
+                return null;
+            }
+            if (!cursor.skip(2)) {
+                return null; // 16-bit Steam AppID
+            }
+            int players = cursor.readUnsignedByte();
+            int maxPlayers = cursor.readUnsignedByte();
+            if (players < 0 || maxPlayers < 0) {
+                return null;
+            }
+            int bots = Math.max(cursor.readUnsignedByte(), 0);
+            String version = "-";
+            // serverType(1) + environment(1) + visibility(1) + vac(1) 后紧跟 version 字符串
+            if (cursor.skip(4)) {
+                String parsedVer = cursor.readCString();
+                if (StringUtils.hasText(parsedVer)) {
+                    version = parsedVer.trim();
+                }
+            }
+            ServerInfo info = new ServerInfo(normalizedAddr, serverName, mapName, players, maxPlayers);
+            return new ParsedA2sDetail(info, protocol, bots, version);
+        }
+        if (headerType == 0x6D) {
+            // 兼容旧版 GoldSrc A2S_INFO 响应 (0x6D = 'm')
+            String address = cursor.readCString();
+            String serverName = cursor.readCString();
+            String mapName = cursor.readCString();
+            String folder = cursor.readCString();
+            String game = cursor.readCString();
+            if (address == null || serverName == null || mapName == null || folder == null || game == null) {
+                return null;
+            }
+            int players = cursor.readUnsignedByte();
+            int maxPlayers = cursor.readUnsignedByte();
+            if (players < 0 || maxPlayers < 0) {
+                return null;
+            }
+            int protocol = Math.max(cursor.readUnsignedByte(), 0);
+            ServerInfo info = new ServerInfo(normalizedAddr, serverName, mapName, players, maxPlayers);
+            return new ParsedA2sDetail(info, protocol, 0, "-");
+        }
+        return null;
+    }
+
+    private record ParsedA2sDetail(ServerInfo serverInfo, int protocol, int bots, String version) {
+    }
+
+    private static final class ByteCursor {
+        private final byte[] buf;
+        private final int limit;
+        private int pos;
+
+        private ByteCursor(byte[] buf, int start, int limit) {
+            this.buf = buf;
+            this.pos = start;
+            this.limit = limit;
+        }
+
+        private boolean skip(int bytes) {
+            if (pos + bytes > limit) {
+                return false;
+            }
+            pos += bytes;
+            return true;
+        }
+
+        private int readUnsignedByte() {
+            if (pos >= limit) {
+                return -1;
+            }
+            return Byte.toUnsignedInt(buf[pos++]);
+        }
+
+        private String readCString() {
+            if (pos >= limit) {
+                return null;
+            }
+            int start = pos;
+            while (pos < limit && buf[pos] != 0) {
+                pos++;
+            }
+            if (pos >= limit) {
+                return null;
+            }
+            String str = new String(buf, start, pos - start, StandardCharsets.UTF_8);
+            pos++; // skip '\0'
+            return str;
         }
     }
 

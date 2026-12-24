@@ -3,10 +3,12 @@ package cn.qiufengluoyue.service.impl;
 import cn.qiufengluoyue.common.BizException;
 import cn.qiufengluoyue.common.ResultCode;
 import cn.qiufengluoyue.dto.ServerGroupRequest;
+import cn.qiufengluoyue.dto.ServerTarget;
 import cn.qiufengluoyue.mapper.ServerGroupMapper;
 import cn.qiufengluoyue.po.ServerGroup;
 import cn.qiufengluoyue.service.ServerGroupService;
 import cn.qiufengluoyue.util.JsonUtil;
+import cn.qiufengluoyue.util.ServerAddrUtil;
 import cn.qiufengluoyue.vo.PageResult;
 import cn.qiufengluoyue.vo.ServerGroupVO;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -16,10 +18,11 @@ import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 
 /**
  * <p>
@@ -146,24 +149,31 @@ public class ServerGroupServiceImpl extends ServiceImpl<ServerGroupMapper, Serve
         return trimmed;
     }
 
-    private List<String> requireIpList(List<String> items) {
+    private List<ServerTarget> requireIpList(List<ServerTarget> items) {
         if (items == null || items.isEmpty()) {
-            throw new BizException("IP 列表至少填一条");
+            throw new BizException("服务器地址列表至少填一条");
         }
-        Set<String> distinct = new LinkedHashSet<>();
-        for (String item : items) {
-            String trimmed = item == null ? "" : item.trim();
+        Map<String, ServerTarget> distinct = new LinkedHashMap<>();
+        for (ServerTarget item : items) {
+            String rawAddr = item == null ? "" : item.getAddr();
+            String trimmed = rawAddr == null ? "" : rawAddr.trim();
             if (!StringUtils.hasText(trimmed)) {
-                throw new BizException("IP 列表里有空的输入项");
+                throw new BizException("服务器地址列表里有空的输入项");
             }
             if (trimmed.length() > IP_ITEM_MAX_LENGTH) {
-                throw new BizException("每条 IP 不能超过 " + IP_ITEM_MAX_LENGTH + " 个字符");
+                throw new BizException("每条服务器地址不能超过 " + IP_ITEM_MAX_LENGTH + " 个字符");
             }
-            distinct.add(trimmed);
+            String normalized = ServerAddrUtil.requireIpPort(trimmed);
+            String mode = ServerTarget.parseValidModeOrNull(item.getQueryMode());
+            if (mode == null) {
+                throw new BizException("服务器地址「" + normalized + "」的查询模式不合法");
+            }
+            String key = normalized.toLowerCase(Locale.ROOT);
+            distinct.putIfAbsent(key, new ServerTarget(normalized, mode));
         }
         if (distinct.size() > IP_MAX_ITEMS) {
-            throw new BizException("IP 列表最多 " + IP_MAX_ITEMS + " 条");
+            throw new BizException("服务器地址列表最多 " + IP_MAX_ITEMS + " 条");
         }
-        return new ArrayList<>(distinct);
+        return new ArrayList<>(distinct.values());
     }
 }

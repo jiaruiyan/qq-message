@@ -53,6 +53,7 @@ declare module 'vue' {
     NotificationTargets: typeof import('./../components/NotificationTargets.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
+    ServerAddrListInput: typeof import('./../components/ServerAddrListInput.vue')['default']
     StringListInput: typeof import('./../components/StringListInput.vue')['default']
     UserAvatar: typeof import('./../components/UserAvatar.vue')['default']
   }

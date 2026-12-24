@@ -1,5 +1,6 @@
 package cn.qiufengluoyue.vo;
 
+import cn.qiufengluoyue.dto.ServerTarget;
 import cn.qiufengluoyue.po.ServerGroup;
 import cn.qiufengluoyue.util.JsonUtil;
 import lombok.Getter;
@@ -21,7 +22,7 @@ public class ServerGroupVO {
 
     private final String name;
 
-    private final List<String> serverIpList;
+    private final List<ServerTarget> serverIpList;
 
     private final String remark;
 
@@ -34,7 +35,7 @@ public class ServerGroupVO {
     public ServerGroupVO(ServerGroup group) {
         this.id = group.getId();
         this.name = group.getName();
-        this.serverIpList = JsonUtil.readStringList(group.getServerIpList());
+        this.serverIpList = JsonUtil.readServerTargets(group.getServerIpList());
         this.remark = group.getRemark();
         this.createUserId = group.getCreateUserId();
         this.createTime = group.getCreateTime();

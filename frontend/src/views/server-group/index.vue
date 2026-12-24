@@ -10,7 +10,15 @@ import {
   type ServerGroupPayload,
   type ServerGroupQuery,
 } from '@/api/server-group'
-import StringListInput from '@/components/StringListInput.vue'
+import ServerAddrListInput from '@/components/ServerAddrListInput.vue'
+import {
+  cleanServerTargets,
+  emptyServerTarget,
+  findInvalidServerTarget,
+  formatServerTargetLabel,
+  normalizeServerTargets,
+  type ServerTargetItem,
+} from '@/util/addr'
 
 /* ---------------- 列表 & 查询 ---------------- */
 
@@ -53,19 +61,15 @@ const editingId = ref<number | null>(null)
 
 interface ServerGroupForm {
   name: string
-  serverIpList: string[]
+  serverIpList: ServerTargetItem[]
   remark: string
 }
 
 const form = reactive<ServerGroupForm>({
   name: '',
-  serverIpList: [''],
+  serverIpList: [emptyServerTarget()],
   remark: '',
 })
-
-function cleanList(items: string[]) {
-  return items.map((s) => s.trim()).filter(Boolean)
-}
 
 const rules: FormRules<ServerGroupForm> = {
   name: [
@@ -74,19 +78,33 @@ const rules: FormRules<ServerGroupForm> = {
   ],
   serverIpList: [
     {
-      validator: (_rule, value: string[], callback) => {
-        const cleaned = cleanList(value ?? [])
-        if (cleaned.length === 0) {
-          callback(new Error('请至少填写一条服务器 IP'))
+      validator: (_rule, value: ServerTargetItem[], callback) => {
+        const rawList = value ?? []
+        if (rawList.some((item) => !(item?.addr ?? '').trim())) {
+          callback(new Error('服务器地址列表不能包含空行，请填写或删除空白项'))
           return
         }
-        if (cleaned.some((item) => item.length > 200)) {
-          callback(new Error('每条 IP 不能超过 200 个字符'))
+        const cleaned = cleanServerTargets(rawList)
+        if (cleaned.length === 0) {
+          callback(new Error('请至少填写一条服务器地址（格式 ip:port）'))
+          return
+        }
+        if (cleaned.length > 50) {
+          callback(new Error('服务器地址最多 50 条'))
+          return
+        }
+        if (cleaned.some((item) => item.addr.length > 200)) {
+          callback(new Error('每条服务器地址不能超过 200 个字符'))
+          return
+        }
+        const invalid = findInvalidServerTarget(cleaned)
+        if (invalid) {
+          callback(new Error(`地址「${invalid}」格式不正确，须为 ip:port（端口 1-65535，如 127.0.0.1:27015）`))
           return
         }
         callback()
       },
-      trigger: 'change',
+      trigger: ['blur', 'change'],
     },
   ],
   remark: [{ max: 300, message: '备注不能超过 300 个字符', trigger: 'blur' }],
@@ -95,7 +113,7 @@ const rules: FormRules<ServerGroupForm> = {
 const dialogTitle = computed(() => (editingId.value === null ? '新增服务器组' : '编辑服务器组'))
 
 function resetForm() {
-  Object.assign(form, { name: '', serverIpList: [''], remark: '' })
+  Object.assign(form, { name: '', serverIpList: [emptyServerTarget()], remark: '' })
   formRef.value?.clearValidate()
 }
 
@@ -107,9 +125,10 @@ function openCreate() {
 
 function openEdit(row: ServerGroupItem) {
   editingId.value = row.id
+  const normalized = normalizeServerTargets(row.serverIpList)
   Object.assign(form, {
     name: row.name,
-    serverIpList: row.serverIpList?.length ? [...row.serverIpList] : [''],
+    serverIpList: normalized.length ? normalized : [emptyServerTarget()],
     remark: row.remark ?? '',
   })
   formRef.value?.clearValidate()
@@ -126,7 +145,7 @@ async function submit() {
   const payload: ServerGroupPayload = {
     id: editingId.value ?? undefined,
     name: form.name,
-    serverIpList: cleanList(form.serverIpList),
+    serverIpList: cleanServerTargets(form.serverIpList),
     remark: form.remark.trim() || undefined,
   }
 
@@ -168,8 +187,8 @@ function formatTime(value: string | null) {
   return value ? value.replace('T', ' ') : '—'
 }
 
-function ipText(items: string[]) {
-  return items?.length ? items.join('，') : '—'
+function ipText(items: ServerTargetItem[]) {
+  return items?.length ? items.map(formatServerTargetLabel).join('，') : '—'
 }
 
 onMounted(() => void load())
@@ -205,10 +224,10 @@ onMounted(() => void load())
       <el-table v-loading="loading" :data="rows" border stripe>
         <el-table-column prop="id" label="ID" width="70" />
         <el-table-column prop="name" label="组名称" min-width="150" show-overflow-tooltip />
-        <el-table-column label="IP 数量" width="90" align="center">
+        <el-table-column label="地址数量" width="90" align="center">
           <template #default="{ row }">{{ row.serverIpList?.length ?? 0 }}</template>
         </el-table-column>
-        <el-table-column label="服务器 IP 列表" min-width="260" show-overflow-tooltip>
+        <el-table-column label="服务器地址列表 (IP:Port)" min-width="260" show-overflow-tooltip>
           <template #default="{ row }">{{ ipText(row.serverIpList) }}</template>
         </el-table-column>
         <el-table-column prop="remark" label="备注" min-width="160" show-overflow-tooltip>
@@ -250,13 +269,19 @@ onMounted(() => void load())
       />
     </el-card>
 
-    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="560px" :close-on-click-modal="false">
+    <el-dialog v-model="dialogVisible" :title="dialogTitle" width="680px" :close-on-click-modal="false">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px">
         <el-form-item label="组名称" prop="name">
           <el-input v-model="form.name" maxlength="100" placeholder="如 僵尸逃跑一区" show-word-limit />
         </el-form-item>
-        <el-form-item label="IP 列表" prop="serverIpList">
-          <StringListInput v-model="form.serverIpList" placeholder="如 127.0.0.1" />
+        <el-form-item label="IP:Port 列表" prop="serverIpList">
+          <ServerAddrListInput
+            v-model="form.serverIpList"
+            placeholder="格式 ip:port，如 202.189.10.196:27002"
+          />
+          <div class="server-group__hint">
+            支持逐条选择查询方式：默认「优先 Steam API → A2S_INFO」，也可切换为「单 Steam API」或「单 A2S_INFO」。
+          </div>
         </el-form-item>
         <el-form-item label="备注" prop="remark">
           <el-input
@@ -313,5 +338,12 @@ onMounted(() => void load())
 .server-group__pager {
   justify-content: flex-end;
   margin-top: 16px;
+}
+
+.server-group__hint {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
 }
 </style>

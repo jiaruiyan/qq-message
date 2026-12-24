@@ -5,6 +5,7 @@ import cn.qiufengluoyue.bot.QqBotRuntimeManager;
 import cn.qiufengluoyue.bot.SteamServerQueryClient;
 import cn.qiufengluoyue.common.BizException;
 import cn.qiufengluoyue.dto.NotificationTarget;
+import cn.qiufengluoyue.dto.ServerTarget;
 import cn.qiufengluoyue.mapper.BotConfigMapper;
 import cn.qiufengluoyue.mapper.MapInfoMapper;
 import cn.qiufengluoyue.mapper.ServerGroupMapper;
@@ -18,6 +19,7 @@ import cn.qiufengluoyue.service.PushFailLogService;
 import cn.qiufengluoyue.service.QqBotApiService;
 import cn.qiufengluoyue.service.TaskPushStateService;
 import cn.qiufengluoyue.util.JsonUtil;
+import cn.qiufengluoyue.util.ServerAddrUtil;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -29,6 +31,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -57,6 +60,8 @@ import java.util.concurrent.Semaphore;
 public class TaskExecutionScheduler {
 
     private static final int MAX_PARALLEL_STEAM_QUERIES = 8;
+    private static final int MAX_PARALLEL_UDP_QUERIES = 16;
+    private static final int DEFAULT_SOURCE_PORT = 27015;
 
     private final TaskMapper taskMapper;
     private final BotConfigMapper botConfigMapper;
@@ -178,18 +183,19 @@ public class TaskExecutionScheduler {
             return;
         }
 
-        Set<String> serverIps = new LinkedHashSet<>(JsonUtil.readStringList(task.getServerIpList()));
+        Map<String, ServerTarget> mergedTargets = new LinkedHashMap<>();
+        mergeServerTargets(mergedTargets, JsonUtil.readServerTargets(task.getServerIpList()));
         List<Integer> groupIds = JsonUtil.readIntList(task.getServerGroupIdList());
         if (!groupIds.isEmpty()) {
             for (ServerGroup group : serverGroupMapper.selectByIds(groupIds)) {
                 if (group != null) {
-                    serverIps.addAll(JsonUtil.readStringList(group.getServerIpList()));
+                    mergeServerTargets(mergedTargets, JsonUtil.readServerTargets(group.getServerIpList()));
                 }
             }
         }
         List<String> targetMaps = JsonUtil.readStringList(task.getMapNameList());
         List<NotificationTarget> targets = JsonUtil.readTargets(task.getNotificationList());
-        if (serverIps.isEmpty() || targetMaps.isEmpty() || targets.isEmpty() || task.getBotId() == null) {
+        if (mergedTargets.isEmpty() || targetMaps.isEmpty() || targets.isEmpty() || task.getBotId() == null) {
             return;
         }
 
@@ -199,7 +205,7 @@ public class TaskExecutionScheduler {
         String botNotReadyReason = null;
 
         QueryBatchResult queryBatch = queryServersConcurrently(
-                task.getCreateUserId(), task.getGameType(), serverIps);
+                task.getCreateUserId(), task.getGameType(), mergedTargets.values());
         List<SteamServerQueryClient.ServerInfo> servers = queryBatch.servers();
         int pushedCount = 0;
         int failCount = 0;
@@ -319,82 +325,241 @@ public class TaskExecutionScheduler {
         return "关联机器人未就绪且自动重连失败";
     }
 
+    private static void mergeServerTargets(Map<String, ServerTarget> merged, List<ServerTarget> incoming) {
+        if (incoming == null || incoming.isEmpty()) {
+            return;
+        }
+        for (ServerTarget item : incoming) {
+            if (item == null || !StringUtils.hasText(item.getAddr())) {
+                continue;
+            }
+            String addr = item.getAddr().trim();
+            String key = addr.toLowerCase(Locale.ROOT);
+            // 任务自身的列表先入表，绑定的服务器组后入表；同 ip:port 以任务自身配置优先
+            merged.putIfAbsent(key, new ServerTarget(addr, item.effectiveMode()));
+        }
+    }
+
     /**
-     * 按主机 IP 去重合并后用虚拟线程并发查服（同一 IP 配了多个端口时只打一次 Steam API，再按端口过滤）
+     * 按每条地址的查询模式（queryMode）分流执行：
+     * <ul>
+     *     <li>STEAM_THEN_A2S（默认）：优先按 IP 去重调 Steam Web API，未命中该 ip:port 时再调 UDP A2S_INFO；</li>
+     *     <li>STEAM_ONLY：仅按 IP 去重调 Steam Web API，未命中时不调 UDP A2S_INFO；</li>
+     *     <li>A2S_ONLY：跳过 Steam Web API，直接调用 UDP A2S_INFO。</li>
+     * </ul>
      */
     private QueryBatchResult queryServersConcurrently(Integer userId,
                                                      Integer gameType,
-                                                     Set<String> serverIps) {
-        Map<String, HostQueryTarget> grouped = new LinkedHashMap<>();
-        for (String rawAddr : serverIps) {
-            if (!StringUtils.hasText(rawAddr)) {
+                                                     Collection<ServerTarget> serverTargets) {
+        Map<String, HostQueryTarget> steamGrouped = new LinkedHashMap<>();
+        List<ResolvedTargetEntry> orderedEntries = new ArrayList<>();
+        Map<String, Boolean> udpPlan = new LinkedHashMap<>(); // addr -> true 表示单 A2S_INFO 直连，false 表示 Steam 缺失兜底
+
+        for (ServerTarget item : serverTargets) {
+            if (item == null || !StringUtils.hasText(item.getAddr())) {
                 continue;
             }
-            String trimmed = rawAddr.trim();
-            int colon = trimmed.lastIndexOf(':');
-            String host = (colon > 0 && colon < trimmed.length() - 1)
-                    ? trimmed.substring(0, colon).trim()
-                    : trimmed;
-            HostQueryTarget target = grouped.computeIfAbsent(host, ignored -> new HostQueryTarget());
-            if (colon > 0 && colon < trimmed.length() - 1) {
-                target.desiredAddrs.add(trimmed.toLowerCase(Locale.ROOT));
+            String trimmed = item.getAddr().trim();
+            String mode = item.effectiveMode();
+            ServerAddrUtil.HostPort parsed = ServerAddrUtil.parseIpPortOrNull(trimmed);
+
+            String host;
+            String targetAddr;
+            boolean portlessLegacy = false;
+            if (parsed != null) {
+                host = parsed.ip();
+                targetAddr = parsed.addr();
             } else {
-                target.queryAllPorts = true;
+                int colon = trimmed.lastIndexOf(':');
+                if (colon > 0 && colon < trimmed.length() - 1) {
+                    host = trimmed.substring(0, colon).trim();
+                    targetAddr = trimmed;
+                } else {
+                    host = trimmed;
+                    targetAddr = trimmed + ":" + DEFAULT_SOURCE_PORT;
+                    portlessLegacy = true;
+                }
+            }
+
+            if (ServerTarget.MODE_A2S_ONLY.equals(mode)) {
+                udpPlan.putIfAbsent(targetAddr, Boolean.TRUE);
+                orderedEntries.add(new ResolvedTargetEntry(host, targetAddr, mode, false));
+                continue;
+            }
+
+            HostQueryTarget hostTarget = steamGrouped.computeIfAbsent(host, HostQueryTarget::new);
+            if (portlessLegacy) {
+                hostTarget.queryAllPorts = true;
+                if (ServerTarget.MODE_STEAM_THEN_A2S.equals(mode)) {
+                    hostTarget.fallbackPortlessToUdp = true;
+                }
+                orderedEntries.add(new ResolvedTargetEntry(host, targetAddr, mode, true));
+            } else {
+                hostTarget.desiredAddrs.add(targetAddr);
+                if (ServerTarget.MODE_STEAM_THEN_A2S.equals(mode)) {
+                    hostTarget.udpFallbackAddrs.add(targetAddr);
+                }
+                orderedEntries.add(new ResolvedTargetEntry(host, targetAddr, mode, false));
             }
         }
 
-        Semaphore permits = new Semaphore(MAX_PARALLEL_STEAM_QUERIES);
-        List<CompletableFuture<SteamServerQueryClient.QueryResult>> futures = grouped.entrySet().stream()
-                .map(entry -> CompletableFuture.supplyAsync(() -> {
-                    try {
-                        permits.acquire();
+        // 1. 对需要走 Steam Web API（STEAM_THEN_A2S / STEAM_ONLY）的目标，按纯 IP 去重并发查询
+        if (!steamGrouped.isEmpty()) {
+            Semaphore steamPermits = new Semaphore(MAX_PARALLEL_STEAM_QUERIES);
+            List<CompletableFuture<Void>> steamFutures = steamGrouped.values().stream()
+                    .map(target -> CompletableFuture.runAsync(() -> {
                         try {
-                            SteamServerQueryClient.QueryResult raw =
-                                    serverQueryClient.queryWithStatus(userId, gameType, entry.getKey());
-                            HostQueryTarget filter = entry.getValue();
-                            if (filter.queryAllPorts || raw.servers().isEmpty()) {
-                                return raw;
+                            steamPermits.acquire();
+                            try {
+                                SteamServerQueryClient.QueryResult raw =
+                                        serverQueryClient.queryWithStatus(userId, gameType, target.host);
+                                target.steamResult = raw != null
+                                        ? raw
+                                        : new SteamServerQueryClient.QueryResult(List.of(), null);
+                            } finally {
+                                steamPermits.release();
                             }
-                            List<SteamServerQueryClient.ServerInfo> filtered = raw.servers().stream()
-                                    .filter(info -> StringUtils.hasText(info.addr())
-                                            && filter.desiredAddrs.contains(info.addr().trim().toLowerCase(Locale.ROOT)))
-                                    .toList();
-                            String err = filtered.isEmpty() && !StringUtils.hasText(raw.errorMsg())
-                                    ? "未匹配到指定端口"
-                                    : raw.errorMsg();
-                            return new SteamServerQueryClient.QueryResult(filtered, err);
-                        } finally {
-                            permits.release();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            target.steamResult = new SteamServerQueryClient.QueryResult(List.of(), "查服任务被中断");
                         }
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                        return new SteamServerQueryClient.QueryResult(List.of(), "查服任务被中断");
-                    }
-                }, steamQueryExecutor))
-                .toList();
+                    }, steamQueryExecutor))
+                    .toList();
+            steamFutures.forEach(CompletableFuture::join);
+        }
 
+        // 2. 仅对配置了 STEAM_THEN_A2S 且 Steam Web API 未命中的 ip:port 安排兜底 UDP，与 A2S_ONLY 一并执行
+        for (HostQueryTarget target : steamGrouped.values()) {
+            for (SteamServerQueryClient.ServerInfo info : target.steamResult.servers()) {
+                if (StringUtils.hasText(info.addr())) {
+                    target.steamByAddr.putIfAbsent(info.addr().trim().toLowerCase(Locale.ROOT), info);
+                }
+            }
+            for (String fallbackAddr : target.udpFallbackAddrs) {
+                String key = fallbackAddr.toLowerCase(Locale.ROOT);
+                if (!target.steamByAddr.containsKey(key)) {
+                    udpPlan.putIfAbsent(fallbackAddr, Boolean.FALSE);
+                }
+            }
+            if (target.queryAllPorts && target.fallbackPortlessToUdp
+                    && target.desiredAddrs.isEmpty() && target.steamByAddr.isEmpty()) {
+                udpPlan.putIfAbsent(target.host + ":" + DEFAULT_SOURCE_PORT, Boolean.FALSE);
+            }
+        }
+
+        Map<String, SteamServerQueryClient.QueryResult> udpResults = new ConcurrentHashMap<>();
+        if (!udpPlan.isEmpty()) {
+            Semaphore udpPermits = new Semaphore(MAX_PARALLEL_UDP_QUERIES);
+            List<CompletableFuture<Void>> udpFutures = udpPlan.entrySet().stream()
+                    .map(entry -> CompletableFuture.runAsync(() -> {
+                        String addr = entry.getKey();
+                        boolean direct = Boolean.TRUE.equals(entry.getValue());
+                        String key = addr.toLowerCase(Locale.ROOT);
+                        try {
+                            udpPermits.acquire();
+                            try {
+                                if (direct) {
+                                    log.info("服务器 {} 配置为单 A2S_INFO 模式，直接执行 UDP 查询", addr);
+                                } else {
+                                    log.info("Steam Web API 未返回 {}，降级执行 UDP A2S_INFO 查询", addr);
+                                }
+                                SteamServerQueryClient.QueryResult res = serverQueryClient.queryByUdp(addr);
+                                udpResults.put(key, res != null
+                                        ? res
+                                        : new SteamServerQueryClient.QueryResult(List.of(), "未查到在线服务器（" + addr + "）"));
+                            } finally {
+                                udpPermits.release();
+                            }
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            udpResults.put(key, new SteamServerQueryClient.QueryResult(List.of(), "查服任务被中断"));
+                        }
+                    }, steamQueryExecutor))
+                    .toList();
+            udpFutures.forEach(CompletableFuture::join);
+        }
+
+        // 3. 按配置顺序汇总结果与错误信息
         Map<String, SteamServerQueryClient.ServerInfo> deduped = new LinkedHashMap<>();
         Set<String> errorMsgs = new LinkedHashSet<>();
-        for (CompletableFuture<SteamServerQueryClient.QueryResult> future : futures) {
-            SteamServerQueryClient.QueryResult result = future.join();
-            if (StringUtils.hasText(result.errorMsg())) {
-                errorMsgs.add(result.errorMsg());
+        for (ResolvedTargetEntry entry : orderedEntries) {
+            String key = entry.targetAddr.toLowerCase(Locale.ROOT);
+            if (ServerTarget.MODE_A2S_ONLY.equals(entry.mode)) {
+                collectUdpOutcome(key, entry.targetAddr, udpResults.get(key), null, deduped, errorMsgs);
+                continue;
             }
-            for (SteamServerQueryClient.ServerInfo info : result.servers()) {
-                if (StringUtils.hasText(info.addr())) {
-                    deduped.putIfAbsent(info.addr().trim().toLowerCase(Locale.ROOT), info);
+
+            HostQueryTarget hostTarget = steamGrouped.get(entry.host);
+            String steamErr = hostTarget == null ? null : hostTarget.steamResult.errorMsg();
+
+            if (entry.portlessLegacy) {
+                if (hostTarget != null && !hostTarget.steamByAddr.isEmpty()) {
+                    hostTarget.steamByAddr.forEach(deduped::putIfAbsent);
+                } else if (ServerTarget.MODE_STEAM_ONLY.equals(entry.mode)) {
+                    errorMsgs.add(StringUtils.hasText(steamErr)
+                            ? steamErr
+                            : "Steam Web API 未查到在线服务器（" + entry.host + "）");
+                } else {
+                    collectUdpOutcome(key, entry.targetAddr, udpResults.get(key), steamErr, deduped, errorMsgs);
                 }
+                continue;
+            }
+
+            SteamServerQueryClient.ServerInfo fromSteam = hostTarget == null ? null : hostTarget.steamByAddr.get(key);
+            if (fromSteam != null) {
+                deduped.putIfAbsent(key, fromSteam);
+            } else if (ServerTarget.MODE_STEAM_ONLY.equals(entry.mode)) {
+                errorMsgs.add(StringUtils.hasText(steamErr)
+                        ? steamErr
+                        : "Steam Web API 未查到在线服务器（" + entry.targetAddr + "）");
+            } else {
+                collectUdpOutcome(key, entry.targetAddr, udpResults.get(key), steamErr, deduped, errorMsgs);
             }
         }
         return new QueryBatchResult(new ArrayList<>(deduped.values()), new ArrayList<>(errorMsgs));
+    }
+
+    private static void collectUdpOutcome(String key,
+                                          String displayAddr,
+                                          SteamServerQueryClient.QueryResult udpRes,
+                                          String fallbackSteamErr,
+                                          Map<String, SteamServerQueryClient.ServerInfo> deduped,
+                                          Set<String> errorMsgs) {
+        if (udpRes != null && !udpRes.servers().isEmpty()) {
+            for (SteamServerQueryClient.ServerInfo info : udpRes.servers()) {
+                String infoKey = StringUtils.hasText(info.addr())
+                        ? info.addr().trim().toLowerCase(Locale.ROOT)
+                        : key;
+                deduped.putIfAbsent(infoKey, info);
+            }
+        } else if (udpRes != null && StringUtils.hasText(udpRes.errorMsg())) {
+            errorMsgs.add(udpRes.errorMsg());
+        } else if (StringUtils.hasText(fallbackSteamErr)) {
+            errorMsgs.add(fallbackSteamErr);
+        } else {
+            errorMsgs.add("未查到在线服务器（" + displayAddr + "）");
+        }
+    }
+
+    private record ResolvedTargetEntry(String host, String targetAddr, String mode, boolean portlessLegacy) {
     }
 
     private record QueryBatchResult(List<SteamServerQueryClient.ServerInfo> servers, List<String> errorMsgs) {
     }
 
     private static final class HostQueryTarget {
+        final String host;
         boolean queryAllPorts;
+        boolean fallbackPortlessToUdp;
         final Set<String> desiredAddrs = new LinkedHashSet<>();
+        final Set<String> udpFallbackAddrs = new LinkedHashSet<>();
+        final Map<String, SteamServerQueryClient.ServerInfo> steamByAddr = new LinkedHashMap<>();
+        volatile SteamServerQueryClient.QueryResult steamResult =
+                new SteamServerQueryClient.QueryResult(List.of(), null);
+
+        private HostQueryTarget(String host) {
+            this.host = host;
+        }
     }
 
     /**

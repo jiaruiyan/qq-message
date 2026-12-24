@@ -50,9 +50,9 @@ public class TaskRequest {
     private Integer gameType;
 
     /**
-     * 需要查询的 IP 列表，与 serverGroupIdList 至少填一项；入库时是 JSON 数组
+     * 需要查询的服务器地址及查询策略列表，与 serverGroupIdList 至少填一项；入库时是 JSON 数组
      */
-    private List<String> serverIpList;
+    private List<ServerTarget> serverIpList;
 
     /**
      * 绑定的服务器组 id 列表，与 serverIpList 并行存在，执行时取并集

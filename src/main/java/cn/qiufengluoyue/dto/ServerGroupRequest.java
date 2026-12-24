@@ -27,9 +27,9 @@ public class ServerGroupRequest {
     private String name;
 
     /**
-     * 组内 IP 列表，必填且至少一条
+     * 组内服务器地址及查询策略列表，必填且至少一条
      */
-    private List<String> serverIpList;
+    private List<ServerTarget> serverIpList;
 
     /**
      * 备注，选填

@@ -1,6 +1,7 @@
 package cn.qiufengluoyue.vo;
 
 import cn.qiufengluoyue.dto.NotificationTarget;
+import cn.qiufengluoyue.dto.ServerTarget;
 import cn.qiufengluoyue.po.Task;
 import cn.qiufengluoyue.util.JsonUtil;
 import lombok.Getter;
@@ -52,9 +53,9 @@ public class TaskVO {
     private final Integer gameType;
 
     /**
-     * 需要查询的 IP 列表
+     * 需要查询的服务器地址及查询策略列表
      */
-    private final List<String> serverIpList;
+    private final List<ServerTarget> serverIpList;
 
     /**
      * 绑定的服务器组 id 列表
@@ -112,7 +113,7 @@ public class TaskVO {
         this.enable = task.getEnable();
         this.corn = task.getCorn();
         this.gameType = task.getGameType();
-        this.serverIpList = JsonUtil.readStringList(task.getServerIpList());
+        this.serverIpList = JsonUtil.readServerTargets(task.getServerIpList());
         this.serverGroupIdList = JsonUtil.readIntList(task.getServerGroupIdList());
         this.serverGroupNameList = serverGroupNameList == null ? Collections.emptyList() : serverGroupNameList;
         this.mapNameList = JsonUtil.readStringList(task.getMapNameList());

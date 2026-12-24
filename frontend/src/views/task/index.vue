@@ -16,9 +16,17 @@ import { botConfigApi, type BotConfigItem } from '@/api/bot-config'
 import { mapInfoApi, type MapInfoItem } from '@/api/map'
 import { serverGroupApi, type ServerGroupItem } from '@/api/server-group'
 import { GAME_TYPES, gameLabel } from '@/util/game'
+import {
+  cleanServerTargets,
+  emptyServerTarget,
+  findInvalidServerTarget,
+  formatServerTargetLabel,
+  normalizeServerTargets,
+  type ServerTargetItem,
+} from '@/util/addr'
 import { authApi, type UserInfo } from '@/api/common/auth'
 import CronInput from '@/components/CronInput.vue'
-import StringListInput from '@/components/StringListInput.vue'
+import ServerAddrListInput from '@/components/ServerAddrListInput.vue'
 import NotificationTargets from '@/components/NotificationTargets.vue'
 
 const loading = ref(false)
@@ -92,7 +100,7 @@ function ipOrGroupText(row: TaskItem) {
     parts.push(...row.serverGroupNameList.map((name) => `[组]${name}`))
   }
   if (row.serverIpList?.length) {
-    parts.push(...row.serverIpList)
+    parts.push(...row.serverIpList.map(formatServerTargetLabel))
   }
   return parts.length ? parts.join('，') : '—'
 }
@@ -145,7 +153,7 @@ async function toggleEnable(row: TaskItem, next: boolean) {
       enable: next,
       corn: row.corn,
       gameType: row.gameType,
-      serverIpList: row.serverIpList,
+      serverIpList: normalizeServerTargets(row.serverIpList),
       serverGroupIdList: row.serverGroupIdList ?? [],
       mapNameList: row.mapNameList,
       notificationList: row.notificationList,
@@ -178,21 +186,21 @@ interface TaskForm {
   corn: string
   gameType: number | undefined
   /** 三个列表都是结构化数组，具体输入交给子组件 */
-  serverIpList: string[]
+  serverIpList: ServerTargetItem[]
   serverGroupIdList: number[]
   mapNameList: string[]
   notificationList: NotificationTarget[]
   botId: number | undefined
 }
 
-/** 新建时的默认列表：IP 留一条空输入框；地图改成下拉后从空开始选 */
+/** 新建时的默认列表：IP 留一条空输入框（默认开启 Steam API）；地图改成下拉后从空开始选 */
 function emptyForm(): TaskForm {
   return {
     name: '',
     enable: true,
     corn: '',
     gameType: 1,
-    serverIpList: [''],
+    serverIpList: [emptyServerTarget()],
     serverGroupIdList: [],
     mapNameList: [],
     // 通知配置要选了机器人才出现，先给空数组，选中机器人时再补一行
@@ -274,11 +282,35 @@ function onGameTypeChange(gameType: number) {
  * 判"至少一条且非空"，具体长度/条数上限由后端的 requireItemList / requireTargets 兜。
  * </p>
  */
-function validateIpOrGroup(_rule: unknown, _value: unknown, callback: (error?: Error) => void) {
-  const hasIp = cleanList(form.serverIpList).length > 0
+function validateServerGroup(_rule: unknown, _value: unknown, callback: (error?: Error) => void) {
+  const hasIp = cleanServerTargets(form.serverIpList).length > 0
   const hasGroup = form.serverGroupIdList.length > 0
   if (!hasIp && !hasGroup) {
     callback(new Error('IP 列表和服务器组至少填写一项'))
+    return
+  }
+  callback()
+}
+
+function validateServerIpList(_rule: unknown, _value: unknown, callback: (error?: Error) => void) {
+  const cleaned = cleanServerTargets(form.serverIpList)
+  const hasIp = cleaned.length > 0
+  const hasGroup = form.serverGroupIdList.length > 0
+  if (!hasIp && !hasGroup) {
+    callback(new Error('IP 列表和服务器组至少填写一项'))
+    return
+  }
+  if (cleaned.length > 50) {
+    callback(new Error('IP 列表最多 50 条'))
+    return
+  }
+  if (cleaned.some((item) => item.addr.length > 200)) {
+    callback(new Error('每条服务器地址不能超过 200 个字符'))
+    return
+  }
+  const invalid = findInvalidServerTarget(cleaned)
+  if (invalid) {
+    callback(new Error(`地址「${invalid}」格式不正确，须为 ip:port（端口 1-65535，如 127.0.0.1:27015）`))
     return
   }
   callback()
@@ -300,8 +332,8 @@ const rules = computed<FormRules<TaskForm>>(() => ({
   ],
   gameType: [{ required: true, message: '请选择所属游戏', trigger: 'change' }],
   botId: [{ required: true, message: '请选择要绑定的机器人', trigger: 'change' }],
-  serverIpList: [{ validator: validateIpOrGroup, trigger: 'change' }],
-  serverGroupIdList: [{ validator: validateIpOrGroup, trigger: 'change' }],
+  serverIpList: [{ validator: validateServerIpList, trigger: ['blur', 'change'] }],
+  serverGroupIdList: [{ validator: validateServerGroup, trigger: 'change' }],
   mapNameList: [
     {
       validator: (_rule: unknown, value: unknown, callback: (error?: Error) => void) => {
@@ -368,7 +400,7 @@ function openEdit(row: TaskItem) {
     corn: row.corn,
     gameType: row.gameType,
     // 数组要拷一份，编辑过程不该直接改到列表行上
-    serverIpList: row.serverIpList?.length ? [...row.serverIpList] : [],
+    serverIpList: normalizeServerTargets(row.serverIpList),
     serverGroupIdList: row.serverGroupIdList?.length ? [...row.serverGroupIdList] : [],
     mapNameList: row.mapNameList?.length ? [...row.mapNameList] : [],
     notificationList: row.notificationList?.length
@@ -404,7 +436,7 @@ async function submit() {
     corn: form.corn,
     gameType: form.gameType,
     // 提交前把空行去掉：输入框留白是常态，不该因为它报"IP 列表里有空的输入项"
-    serverIpList: cleanList(form.serverIpList),
+    serverIpList: cleanServerTargets(form.serverIpList),
     serverGroupIdList: [...form.serverGroupIdList],
     mapNameList: cleanList(form.mapNameList),
     notificationList: form.notificationList
@@ -672,14 +704,14 @@ onMounted(async () => {
           </el-select>
         </el-form-item>
         <el-form-item label="IP 列表" prop="serverIpList">
-          <StringListInput
+          <ServerAddrListInput
             v-model="form.serverIpList"
             :min-items="0"
-            placeholder="如 127.0.0.1"
+            placeholder="格式 ip:port，如 202.189.10.196:27002"
             @update:model-value="() => formRef?.validateField(['serverGroupIdList', 'serverIpList']).catch(() => undefined)"
           />
           <div class="task__hint">
-            绑定服务器组后，修改服务器组内的 IP 会自动同步到本任务；执行时取服务器组与 IP 列表的并集。
+            请按 ip:port 格式填写；每条可单独选择「优先 Steam API → A2S_INFO」（默认）、「单 Steam API」或「单 A2S_INFO」。执行时取服务器组与 IP 列表的并集。
           </div>
         </el-form-item>
         <el-form-item label="地图列表" prop="mapNameList">

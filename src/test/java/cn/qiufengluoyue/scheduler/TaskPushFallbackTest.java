@@ -112,9 +112,12 @@ class TaskPushFallbackTest {
         when(taskMapper.selectById(1)).thenReturn(task);
         when(botConfigMapper.selectById(10)).thenReturn(new BotConfig().setId(10).setName("Bot1"));
         when(qqBotRuntimeManager.ensureStarted(10)).thenReturn(true);
-        when(serverQueryClient.query(eq(1), anyString())).thenReturn(List.of(
-                new SteamServerQueryClient.ServerInfo("1.2.3.4:27015", "ZE 一服", "de_dust2", 32, 64)
-        ));
+        when(serverQueryClient.queryWithStatus(eq(1), eq(1), eq("1.2.3.4"))).thenReturn(
+                new SteamServerQueryClient.QueryResult(
+                        List.of(new SteamServerQueryClient.ServerInfo("1.2.3.4:27015", "ZE 一服", "de_dust2", 32, 64)),
+                        null
+                )
+        );
         when(taskPushStateService.shouldPush(eq(1), eq("1.2.3.4:27015"), eq("GRP_OPENID"), eq("de_dust2"), any()))
                 .thenReturn(true);
 
@@ -143,9 +146,12 @@ class TaskPushFallbackTest {
         when(taskMapper.selectById(1)).thenReturn(task);
         when(botConfigMapper.selectById(10)).thenReturn(new BotConfig().setId(10).setName("Bot1"));
         when(qqBotRuntimeManager.ensureStarted(10)).thenReturn(true);
-        when(serverQueryClient.query(eq(1), anyString())).thenReturn(List.of(
-                new SteamServerQueryClient.ServerInfo("1.2.3.4:27015", "ZE 一服", "de_dust2", 32, 64)
-        ));
+        when(serverQueryClient.queryWithStatus(eq(1), eq(1), eq("1.2.3.4"))).thenReturn(
+                new SteamServerQueryClient.QueryResult(
+                        List.of(new SteamServerQueryClient.ServerInfo("1.2.3.4:27015", "ZE 一服", "de_dust2", 32, 64)),
+                        null
+                )
+        );
         when(taskPushStateService.shouldPush(eq(1), eq("1.2.3.4:27015"), eq("GRP_OPENID"), eq("de_dust2"), any()))
                 .thenReturn(true);
 
