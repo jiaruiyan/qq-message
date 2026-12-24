@@ -4,7 +4,10 @@ import cn.dev33.satoken.interceptor.SaInterceptor;
 import cn.dev33.satoken.router.SaRouter;
 import cn.dev33.satoken.stp.StpUtil;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.method.HandlerTypePredicate;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.PathMatchConfigurer;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
@@ -21,32 +24,26 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 public class SaTokenConfigure implements WebMvcConfigurer {
 
     /**
-     * 放行路径：登录、注册等无需登录态的入口
+     * 放行路径：登录、注册等无需登录态的接口
      */
-    private static final String[] WHITE_LIST = {
-            "/auth/login",
-            "/auth/register",
-            // 全局异常处理入口，避免未登录时异常页也被拦
-            "/error",
-            // 随后端打包的前端静态资源与 SPA 页面路由
-            "/",
-            "/index.html",
-            "/favicon.ico",
-            "/assets/**",
-            "/login",
-            "/bot-config",
-            "/map",
-            "/server-group",
-            "/task",
-            "/push-fail-log"
+    private static final String[] API_WHITE_LIST = {
+            "/api/auth/login",
+            "/api/auth/register",
+            "/api/auth/status"
     };
 
     @Override
+    public void configurePathMatch(PathMatchConfigurer configurer) {
+        // 所有 @RestController 统一挂载在 /api 下，避免与前端 Vue Router SPA 页面路由重名冲突
+        configurer.addPathPrefix("/api", HandlerTypePredicate.forAnnotation(RestController.class));
+    }
+
+    @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        // 注册 Sa-Token 拦截器：除白名单外，所有路径都要求已登录
-        registry.addInterceptor(new SaInterceptor(handle -> SaRouter.match("/**")
-                        .notMatch(WHITE_LIST)
+        // 仅对 /api/** 接口强制校验登录态；SPA 页面路由与静态资源直接放行
+        registry.addInterceptor(new SaInterceptor(handle -> SaRouter.match("/api/**")
+                        .notMatch(API_WHITE_LIST)
                         .check(r -> StpUtil.checkLogin())))
-                .addPathPatterns("/**");
+                .addPathPatterns("/api/**");
     }
 }

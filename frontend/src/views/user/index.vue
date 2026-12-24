@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from 'vue'
-import { Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Key, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import type { FormInstance, FormRules } from 'element-plus'
 import { userApi, type UserItem, type UserQuery } from '@/api/user'
 
@@ -104,6 +104,71 @@ async function submit() {
   void load()
 }
 
+async function toggleStatus(row: UserItem, enabled: boolean) {
+  const ok = await userApi
+    .updateStatus(row.id, enabled)
+    .then(() => true)
+    .catch(() => false)
+  if (!ok) {
+    void load()
+    return
+  }
+  row.enabled = enabled
+  ElMessage.success(enabled ? '已启用' : '已禁用')
+}
+
+async function toggleRole(row: UserItem, admin: boolean) {
+  const ok = await userApi
+    .updateRole(row.id, admin)
+    .then(() => true)
+    .catch(() => false)
+  if (!ok) {
+    void load()
+    return
+  }
+  row.admin = admin
+  ElMessage.success(admin ? '已设为管理员' : '已取消管理员')
+}
+
+const pwdDialogVisible = ref(false)
+const pwdSubmitting = ref(false)
+const pwdFormRef = ref<FormInstance>()
+const pwdTargetUser = ref<UserItem | null>(null)
+const pwdForm = reactive({ newPassword: '' })
+const pwdRules: FormRules<{ newPassword: string }> = {
+  newPassword: [
+    { required: true, message: '请输入新密码', trigger: 'blur' },
+    { min: 8, message: '新密码长度不能少于 8 位', trigger: 'blur' },
+  ],
+}
+
+function openResetPassword(row: UserItem) {
+  pwdTargetUser.value = row
+  pwdForm.newPassword = ''
+  pwdDialogVisible.value = true
+}
+
+function resetPwdForm() {
+  pwdFormRef.value?.resetFields()
+  pwdTargetUser.value = null
+}
+
+async function submitResetPassword() {
+  const valid = await pwdFormRef.value?.validate().catch(() => false)
+  if (!valid || !pwdTargetUser.value) return
+
+  pwdSubmitting.value = true
+  const ok = await userApi
+    .resetPassword(pwdTargetUser.value.id, pwdForm.newPassword)
+    .then(() => true)
+    .catch(() => false)
+  pwdSubmitting.value = false
+  if (!ok) return
+
+  ElMessage.success(`已重置「${pwdTargetUser.value.account}」的密码`)
+  pwdDialogVisible.value = false
+}
+
 onMounted(() => {
   void load()
 })
@@ -134,11 +199,20 @@ onMounted(() => {
         <el-table-column prop="name" label="昵称" min-width="120">
           <template #default="{ row }">{{ row.name || '-' }}</template>
         </el-table-column>
-        <el-table-column label="角色" width="110">
+        <el-table-column label="管理员" width="100">
           <template #default="{ row }">
-            <el-tag :type="row.admin ? 'danger' : 'success'" size="small" effect="plain">
-              {{ row.admin ? '管理员' : '普通用户' }}
-            </el-tag>
+            <el-switch
+              :model-value="row.admin"
+              @change="(val: string | number | boolean) => toggleRole(row as UserItem, Boolean(val))"
+            />
+          </template>
+        </el-table-column>
+        <el-table-column label="状态" width="100">
+          <template #default="{ row }">
+            <el-switch
+              :model-value="row.enabled"
+              @change="(val: string | number | boolean) => toggleStatus(row as UserItem, Boolean(val))"
+            />
           </template>
         </el-table-column>
         <el-table-column prop="qq" label="QQ" min-width="130">
@@ -149,6 +223,13 @@ onMounted(() => {
         </el-table-column>
         <el-table-column prop="createTime" label="创建时间" min-width="170">
           <template #default="{ row }">{{ row.createTime || '-' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="120" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" :icon="Key" @click="openResetPassword(row as UserItem)">
+              重置密码
+            </el-button>
+          </template>
         </el-table-column>
       </el-table>
 
@@ -200,6 +281,30 @@ onMounted(() => {
       <template #footer>
         <el-button @click="dialogVisible = false">取消</el-button>
         <el-button type="primary" :loading="submitting" @click="submit">确定</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="pwdDialogVisible"
+      :title="`重置密码（${pwdTargetUser?.account ?? ''}）`"
+      width="400px"
+      :close-on-click-modal="false"
+      @closed="resetPwdForm"
+    >
+      <el-form ref="pwdFormRef" :model="pwdForm" :rules="pwdRules" label-width="80px">
+        <el-form-item label="新密码" prop="newPassword">
+          <el-input
+            v-model="pwdForm.newPassword"
+            type="password"
+            show-password
+            placeholder="至少 8 位字符"
+            @keyup.enter="submitResetPassword"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="pwdDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="pwdSubmitting" @click="submitResetPassword">确定</el-button>
       </template>
     </el-dialog>
   </div>

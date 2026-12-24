@@ -52,10 +52,16 @@ public class MapInfo implements Serializable {
     private String englishName;
 
     /**
-     * 地图图片 COS 对象 key（不存完整 URL，访问地址按当前 COS_BASE_URL 拼接）
+     * 地图图片 COS 对象 key（不存完整 URL，访问地址按上传者的最新 COS_BASE_URL 动态拼接）
      */
     @TableField("image_key")
     private String imageKey;
+
+    /**
+     * 上传图片的用户 id，对应 user.id
+     */
+    @TableField("upload_user_id")
+    private Integer uploadUserId;
 
     /**
      * 所属游戏，取值与 task.game_type 一致（cs2:1）

@@ -198,8 +198,11 @@ public class TaskExecutionScheduler {
         Boolean botReady = null;
         String botNotReadyReason = null;
 
-        List<SteamServerQueryClient.ServerInfo> servers = queryServersConcurrently(
+        QueryBatchResult queryBatch = queryServersConcurrently(
                 task.getCreateUserId(), task.getGameType(), serverIps);
+        List<SteamServerQueryClient.ServerInfo> servers = queryBatch.servers();
+        int pushedCount = 0;
+        int failCount = 0;
         for (SteamServerQueryClient.ServerInfo info : servers) {
             if (!StringUtils.hasText(info.mapName())) {
                 continue;
@@ -230,11 +233,15 @@ public class TaskExecutionScheduler {
                 if (!botReady) {
                     pushFailLogService.recordTaskFail(task, botName, target,
                             info.addr(), info.serverName(), info.mapName(), botNotReadyReason);
+                    failCount++;
                     continue;
                 }
                 if (plainBody == null) {
                     mapInfo = findMapInfo(task.getGameType(), info.mapName());
-                    imageUrl = mapInfo == null ? "" : cosStorageService.accessUrlOf(task.getCreateUserId(), mapInfo.getImageKey());
+                    Integer cosOwnerId = (mapInfo != null && mapInfo.getUploadUserId() != null)
+                            ? mapInfo.getUploadUserId()
+                            : task.getCreateUserId();
+                    imageUrl = mapInfo == null ? "" : cosStorageService.accessUrlOf(cosOwnerId, mapInfo.getImageKey());
                     plainBody = buildPushBody(info, mapInfo);
                     markdownBody = buildMarkdownBody(info, mapInfo, imageUrl);
                 }
@@ -242,11 +249,48 @@ public class TaskExecutionScheduler {
                 if (outcome == PushAttemptOutcome.PUSHED) {
                     // 该群发送成功（含去掉 @全体成员 降级推送成功），记录已推送状态
                     taskPushStateService.recordPushed(task.getId(), info.addr(), groupOpenid, info.mapName());
+                    pushedCount++;
                 } else if (outcome == PushAttemptOutcome.SKIP_CURRENT_MAP) {
                     // 没有群内主动发消息权限：已记入推送失败日志表，标记当前地图不再重复发起二次推送
                     taskPushStateService.recordSkipOnCurrentMap(task.getId(), info.addr(), groupOpenid, info.mapName());
+                    failCount++;
+                } else {
+                    failCount++;
                 }
             }
+        }
+        recordLastRun(taskId, servers.size(), pushedCount, failCount, queryBatch.errorMsgs());
+    }
+
+    private void recordLastRun(Integer taskId, int serverCount, int pushedCount, int failCount, List<String> queryErrors) {
+        String status;
+        String msg;
+        if (failCount > 0) {
+            status = "ERROR";
+            msg = "查服 " + serverCount + " 台，推送成功 " + pushedCount + " 次，失败 " + failCount + " 次（详见推送失败日志）";
+        } else if (!queryErrors.isEmpty() && serverCount == 0) {
+            status = "ERROR";
+            msg = String.join("；", queryErrors);
+        } else if (!queryErrors.isEmpty()) {
+            status = "WARN";
+            msg = "查到 " + serverCount + " 台在线，部分异常：" + String.join("；", queryErrors);
+        } else {
+            status = "SUCCESS";
+            msg = pushedCount > 0
+                    ? "查到 " + serverCount + " 台在线，已触发推送 " + pushedCount + " 次"
+                    : "查到 " + serverCount + " 台在线，当前地图未命中或已推送";
+        }
+        if (msg.length() > 500) {
+            msg = msg.substring(0, 497) + "...";
+        }
+        try {
+            taskMapper.update(null, Wrappers.lambdaUpdate(Task.class)
+                    .set(Task::getLastRunTime, java.time.LocalDateTime.now())
+                    .set(Task::getLastRunStatus, status)
+                    .set(Task::getLastRunMsg, msg)
+                    .eq(Task::getId, taskId));
+        } catch (RuntimeException e) {
+            log.debug("更新任务最近执行状态失败: taskId={}, err={}", taskId, e.getMessage());
         }
     }
 
@@ -278,9 +322,9 @@ public class TaskExecutionScheduler {
     /**
      * 按主机 IP 去重合并后用虚拟线程并发查服（同一 IP 配了多个端口时只打一次 Steam API，再按端口过滤）
      */
-    private List<SteamServerQueryClient.ServerInfo> queryServersConcurrently(Integer userId,
-                                                                           Integer gameType,
-                                                                           Set<String> serverIps) {
+    private QueryBatchResult queryServersConcurrently(Integer userId,
+                                                     Integer gameType,
+                                                     Set<String> serverIps) {
         Map<String, HostQueryTarget> grouped = new LinkedHashMap<>();
         for (String rawAddr : serverIps) {
             if (!StringUtils.hasText(rawAddr)) {
@@ -300,40 +344,52 @@ public class TaskExecutionScheduler {
         }
 
         Semaphore permits = new Semaphore(MAX_PARALLEL_STEAM_QUERIES);
-        List<CompletableFuture<List<SteamServerQueryClient.ServerInfo>>> futures = grouped.entrySet().stream()
+        List<CompletableFuture<SteamServerQueryClient.QueryResult>> futures = grouped.entrySet().stream()
                 .map(entry -> CompletableFuture.supplyAsync(() -> {
                     try {
                         permits.acquire();
                         try {
-                            List<SteamServerQueryClient.ServerInfo> raw =
-                                    serverQueryClient.query(userId, gameType, entry.getKey());
+                            SteamServerQueryClient.QueryResult raw =
+                                    serverQueryClient.queryWithStatus(userId, gameType, entry.getKey());
                             HostQueryTarget filter = entry.getValue();
-                            if (filter.queryAllPorts) {
+                            if (filter.queryAllPorts || raw.servers().isEmpty()) {
                                 return raw;
                             }
-                            return raw.stream()
+                            List<SteamServerQueryClient.ServerInfo> filtered = raw.servers().stream()
                                     .filter(info -> StringUtils.hasText(info.addr())
                                             && filter.desiredAddrs.contains(info.addr().trim().toLowerCase(Locale.ROOT)))
                                     .toList();
+                            String err = filtered.isEmpty() && !StringUtils.hasText(raw.errorMsg())
+                                    ? "未匹配到指定端口"
+                                    : raw.errorMsg();
+                            return new SteamServerQueryClient.QueryResult(filtered, err);
                         } finally {
                             permits.release();
                         }
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
-                        return List.<SteamServerQueryClient.ServerInfo>of();
+                        return new SteamServerQueryClient.QueryResult(List.of(), "查服任务被中断");
                     }
                 }, steamQueryExecutor))
                 .toList();
 
         Map<String, SteamServerQueryClient.ServerInfo> deduped = new LinkedHashMap<>();
-        for (CompletableFuture<List<SteamServerQueryClient.ServerInfo>> future : futures) {
-            for (SteamServerQueryClient.ServerInfo info : future.join()) {
+        Set<String> errorMsgs = new LinkedHashSet<>();
+        for (CompletableFuture<SteamServerQueryClient.QueryResult> future : futures) {
+            SteamServerQueryClient.QueryResult result = future.join();
+            if (StringUtils.hasText(result.errorMsg())) {
+                errorMsgs.add(result.errorMsg());
+            }
+            for (SteamServerQueryClient.ServerInfo info : result.servers()) {
                 if (StringUtils.hasText(info.addr())) {
                     deduped.putIfAbsent(info.addr().trim().toLowerCase(Locale.ROOT), info);
                 }
             }
         }
-        return new ArrayList<>(deduped.values());
+        return new QueryBatchResult(new ArrayList<>(deduped.values()), new ArrayList<>(errorMsgs));
+    }
+
+    private record QueryBatchResult(List<SteamServerQueryClient.ServerInfo> servers, List<String> errorMsgs) {
     }
 
     private static final class HostQueryTarget {

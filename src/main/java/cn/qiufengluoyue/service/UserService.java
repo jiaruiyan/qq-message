@@ -25,4 +25,19 @@ public interface UserService extends IService<User> {
      * 管理员新建用户
      */
     UserVO createUser(CreateUserRequest request);
+
+    /**
+     * 启用或禁用用户
+     */
+    void updateStatus(Integer userId, boolean enabled, Integer operatorId);
+
+    /**
+     * 调整用户管理员角色
+     */
+    void updateRole(Integer userId, boolean admin, Integer operatorId);
+
+    /**
+     * 管理员重置用户密码
+     */
+    void resetPassword(Integer userId, String newPassword);
 }

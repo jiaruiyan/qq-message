@@ -28,6 +28,11 @@ public interface UserConfigService extends IService<UserConfig> {
     UserConfig findByUserId(Integer userId);
 
     /**
+     * 按用户 id 查询配置并解密敏感字段，不存在时返回 null
+     */
+    UserConfig findDecryptedByUserId(Integer userId);
+
+    /**
      * 取任意一个已配置 cos_base_url 的配置，用于地图公共展示兜底
      */
     String findAnyCosBaseUrl();

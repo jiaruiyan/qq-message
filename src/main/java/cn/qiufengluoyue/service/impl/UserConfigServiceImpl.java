@@ -5,6 +5,7 @@ import cn.qiufengluoyue.common.BizException;
 import cn.qiufengluoyue.dto.UserConfigRequest;
 import cn.qiufengluoyue.mapper.UserConfigMapper;
 import cn.qiufengluoyue.po.UserConfig;
+import cn.qiufengluoyue.service.SecretCryptoService;
 import cn.qiufengluoyue.service.UserConfigService;
 import cn.qiufengluoyue.vo.UserConfigVO;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
@@ -29,6 +30,8 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
     private static final long DEFAULT_COS_UPLOAD_EXPIRE_SECONDS = 600L;
     private static final String DEFAULT_STEAM_BASE_URL = "https://api.steampowered.com";
     private static final int DEFAULT_STEAM_TIMEOUT_MS = 30000;
+
+    private final SecretCryptoService secretCryptoService;
 
     @Override
     public UserConfigVO getCurrentUserConfig() {
@@ -123,6 +126,31 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
     }
 
     @Override
+    public UserConfig findDecryptedByUserId(Integer userId) {
+        UserConfig config = findByUserId(userId);
+        if (config == null) {
+            return null;
+        }
+        return new UserConfig()
+                .setId(config.getId())
+                .setUserId(config.getUserId())
+                .setCosBucket(config.getCosBucket())
+                .setCosRegion(config.getCosRegion())
+                .setCosSecretId(secretCryptoService.decrypt(config.getCosSecretId()))
+                .setCosSecretKey(secretCryptoService.decrypt(config.getCosSecretKey()))
+                .setCosBaseUrl(config.getCosBaseUrl())
+                .setCosKeyPrefix(config.getCosKeyPrefix())
+                .setCosUploadExpireSeconds(config.getCosUploadExpireSeconds())
+                .setSteamApiKey(secretCryptoService.decrypt(config.getSteamApiKey()))
+                .setSteamApiBaseUrl(config.getSteamApiBaseUrl())
+                .setSteamApiTimeoutMs(config.getSteamApiTimeoutMs())
+                .setSteamProxyHost(config.getSteamProxyHost())
+                .setSteamProxyPort(config.getSteamProxyPort())
+                .setCreateTime(config.getCreateTime())
+                .setUpdateTime(config.getUpdateTime());
+    }
+
+    @Override
     public String findAnyCosBaseUrl() {
         UserConfig row = lambdaQuery()
                 .isNotNull(UserConfig::getCosBaseUrl)
@@ -170,7 +198,7 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
             return null;
         }
         if (StringUtils.hasText(incoming)) {
-            return incoming.trim();
+            return secretCryptoService.encrypt(incoming.trim());
         }
         return existing;
     }

@@ -11,11 +11,15 @@ import cn.qiufengluoyue.vo.PageResult;
 import cn.qiufengluoyue.vo.UserVO;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.Map;
 
 /**
  * 用户管理接口（仅管理员可用）
@@ -47,6 +51,36 @@ public class UserController {
     public Result<UserVO> create(@RequestBody CreateUserRequest request) {
         requireAdmin();
         return Result.ok(userService.createUser(request));
+    }
+
+    /**
+     * 启用或禁用用户
+     */
+    @PutMapping("/{id}/status")
+    public Result<Void> updateStatus(@PathVariable Integer id, @RequestParam boolean enabled) {
+        requireAdmin();
+        userService.updateStatus(id, enabled, StpUtil.getLoginIdAsInt());
+        return Result.ok();
+    }
+
+    /**
+     * 调整用户管理员权限
+     */
+    @PutMapping("/{id}/role")
+    public Result<Void> updateRole(@PathVariable Integer id, @RequestParam boolean admin) {
+        requireAdmin();
+        userService.updateRole(id, admin, StpUtil.getLoginIdAsInt());
+        return Result.ok();
+    }
+
+    /**
+     * 管理员重置用户密码
+     */
+    @PutMapping("/{id}/password")
+    public Result<Void> resetPassword(@PathVariable Integer id, @RequestBody Map<String, String> body) {
+        requireAdmin();
+        userService.resetPassword(id, body == null ? null : body.get("newPassword"));
+        return Result.ok();
     }
 
     private void requireAdmin() {

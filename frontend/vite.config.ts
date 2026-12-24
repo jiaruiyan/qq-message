@@ -35,13 +35,10 @@ export default defineConfig({
     port: 5173,
     host: true,
     proxy: {
-      // 开发环境把 /api 转发到本地 Spring Boot 后端。
-      // 后端 controller 直接挂在 /auth、/user 下且没有 context-path，
-      // 所以转发前要把 /api 前缀去掉，否则会变成 /api/auth/login 而 404。
+      // 开发环境把 /api 转发到本地 Spring Boot 后端（后端 @RestController 统一挂载在 /api 下）
       '/api': {
         target: apiTarget,
         changeOrigin: true,
-        rewrite: (path) => path.replace(/^\/api/, ''),
       },
     },
   },

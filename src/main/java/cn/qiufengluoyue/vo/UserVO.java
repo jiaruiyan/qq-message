@@ -29,6 +29,8 @@ public class UserVO {
 
     private boolean admin;
 
+    private boolean enabled;
+
     private LocalDateTime createTime;
 
     public UserVO(User user) {
@@ -38,6 +40,7 @@ public class UserVO {
         this.qq = user.getQq();
         this.phone = user.getPhone();
         this.admin = Boolean.TRUE.equals(user.getIsAdmin());
+        this.enabled = !Boolean.FALSE.equals(user.getEnabled());
         this.createTime = user.getCreateTime();
     }
 }

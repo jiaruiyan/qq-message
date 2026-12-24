@@ -96,6 +96,12 @@ public class TaskVO {
      */
     private final LocalDateTime createTime;
 
+    private final LocalDateTime lastRunTime;
+
+    private final String lastRunStatus;
+
+    private final String lastRunMsg;
+
     public TaskVO(Task task, String botName) {
         this(task, botName, Collections.emptyList());
     }
@@ -115,5 +121,8 @@ public class TaskVO {
         this.botName = botName;
         this.createUserId = task.getCreateUserId();
         this.createTime = task.getCreateTime();
+        this.lastRunTime = task.getLastRunTime();
+        this.lastRunStatus = task.getLastRunStatus();
+        this.lastRunMsg = task.getLastRunMsg();
     }
 }

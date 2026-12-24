@@ -43,32 +43,41 @@ public class SteamServerQueryClient {
     private static final String DEFAULT_STEAM_BASE_URL = "https://api.steampowered.com";
     private static final int DEFAULT_STEAM_TIMEOUT_MS = 30000;
 
+    private static final int MAX_CACHED_HTTP_CLIENTS = 32;
+
     private final UserConfigService userConfigService;
     private final Map<String, HttpClient> httpClientCache = new ConcurrentHashMap<>();
 
     public record ServerInfo(String addr, String serverName, String mapName, int players, int maxPlayers) {
     }
 
+    public record QueryResult(List<ServerInfo> servers, String errorMsg) {
+    }
+
     public List<ServerInfo> query(Integer gameType, String serverAddr) {
         return query(null, gameType, serverAddr);
     }
 
-    /**
-     * 按指定用户的 Steam Web API 配置查询指定 ip 或 ip:port 的服务器列表；未配置 key 或查询失败返回空列表。
-     */
     public List<ServerInfo> query(Integer userId, Integer gameType, String serverAddr) {
+        return queryWithStatus(userId, gameType, serverAddr).servers();
+    }
+
+    /**
+     * 按指定用户的 Steam Web API 配置查询指定 ip 或 ip:port 的服务器列表，同时返回错误信息用于任务状态反馈。
+     */
+    public QueryResult queryWithStatus(Integer userId, Integer gameType, String serverAddr) {
         EffectiveSteamConfig cfg = resolveConfig(userId);
         if (!StringUtils.hasText(cfg.apiKey())) {
             log.warn("用户 {} 未配置 Steam Web API Key，跳过服务器查询: {}", userId, serverAddr);
-            return Collections.emptyList();
+            return new QueryResult(Collections.emptyList(), "未配置 Steam Web API Key，请先前往「配置设置」填写");
         }
         if (!StringUtils.hasText(serverAddr)) {
-            return Collections.emptyList();
+            return new QueryResult(Collections.emptyList(), null);
         }
         Integer appId = resolveAppId(gameType);
         if (appId == null) {
             log.warn("不支持的游戏类型，无法映射 Steam appId: gameType={}", gameType);
-            return Collections.emptyList();
+            return new QueryResult(Collections.emptyList(), "不支持的游戏类型：" + gameType);
         }
 
         String trimmed = serverAddr.trim();
@@ -94,7 +103,7 @@ public class SteamServerQueryClient {
                     trimmed, response.statusCode(), response.body());
             if (response.statusCode() != 200) {
                 log.warn("Steam Web API 返回非 200 状态, addr={}, status={}", trimmed, response.statusCode());
-                return Collections.emptyList();
+                return new QueryResult(Collections.emptyList(), "Steam API 返回 HTTP " + response.statusCode());
             }
 
             JSONObject root = JSON.parseObject(response.body());
@@ -102,7 +111,7 @@ public class SteamServerQueryClient {
             JSONArray servers = respObj == null ? null : respObj.getJSONArray("servers");
             if (servers == null || servers.isEmpty()) {
                 log.warn("Steam Web API 未查到在线服务器, addr={}", trimmed);
-                return Collections.emptyList();
+                return new QueryResult(Collections.emptyList(), "未查到在线服务器（" + trimmed + "）");
             }
 
             List<ServerInfo> matched = new ArrayList<>();
@@ -123,18 +132,18 @@ public class SteamServerQueryClient {
                         server.getIntValue("max_players")
                 ));
             }
-            return matched;
+            return new QueryResult(matched, null);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return Collections.emptyList();
+            return new QueryResult(Collections.emptyList(), "查服任务被中断");
         } catch (Exception e) {
             log.warn("调用 Steam Web API 查询服务器失败, addr={}, reason={}", trimmed, e.getMessage());
-            return Collections.emptyList();
+            return new QueryResult(Collections.emptyList(), "Steam API 请求异常：" + e.getMessage());
         }
     }
 
     private EffectiveSteamConfig resolveConfig(Integer userId) {
-        UserConfig uc = userConfigService.findByUserId(userId);
+        UserConfig uc = userConfigService.findDecryptedByUserId(userId);
         if (uc == null) {
             return new EffectiveSteamConfig("", DEFAULT_STEAM_BASE_URL, DEFAULT_STEAM_TIMEOUT_MS, "", null);
         }
@@ -155,6 +164,13 @@ public class SteamServerQueryClient {
                 ? cfg.proxyHost().trim() + ":" + cfg.proxyPort()
                 : "";
         String key = cfg.timeoutMs() + "|" + proxyKey;
+        HttpClient cached = httpClientCache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        if (httpClientCache.size() >= MAX_CACHED_HTTP_CLIENTS) {
+            httpClientCache.clear();
+        }
         return httpClientCache.computeIfAbsent(key, k -> {
             HttpClient.Builder builder = HttpClient.newBuilder()
                     .connectTimeout(Duration.ofMillis(cfg.timeoutMs()));

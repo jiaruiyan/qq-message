@@ -8,6 +8,7 @@ import cn.qiufengluoyue.dto.BotConfigRequest;
 import cn.qiufengluoyue.mapper.BotConfigMapper;
 import cn.qiufengluoyue.po.BotConfig;
 import cn.qiufengluoyue.service.BotConfigService;
+import cn.qiufengluoyue.service.SecretCryptoService;
 import cn.qiufengluoyue.vo.BotConfigVO;
 import cn.qiufengluoyue.vo.BotInstanceVO;
 import cn.qiufengluoyue.vo.PageResult;
@@ -41,6 +42,8 @@ public class BotConfigServiceImpl extends ServiceImpl<BotConfigMapper, BotConfig
      * 机器人实例注册表；它只依赖 mapper，不会和这个服务互相绕住
      */
     private final QqBotRuntimeManager runtimeManager;
+
+    private final SecretCryptoService secretCryptoService;
 
     /**
      * 单页最大条数，避免前端传个巨大的 size 把表拖出来
@@ -86,7 +89,7 @@ public class BotConfigServiceImpl extends ServiceImpl<BotConfigMapper, BotConfig
         BotConfig botConfig = new BotConfig()
                 .setName(requireName(request.getName()))
                 .setAppId(requireAppId(request.getAppId()))
-                .setAppSecret(requireAppSecret(request.getAppSecret()))
+                .setAppSecret(secretCryptoService.encrypt(requireAppSecret(request.getAppSecret())))
                 .setRemark(trimRemark(request.getRemark()))
                 .setCreateUserId(createUserId)
                 .setCreateTime(LocalDateTime.now())
@@ -119,7 +122,7 @@ public class BotConfigServiceImpl extends ServiceImpl<BotConfigMapper, BotConfig
                 .set(BotConfig::getAppId, requireAppId(request.getAppId()))
                 // 备注允许改成空，所以显式 set，不能用 updateById 的 null 跳过策略
                 .set(BotConfig::getRemark, trimRemark(request.getRemark()))
-                .set(changeSecret, BotConfig::getAppSecret, appSecret)
+                .set(changeSecret, BotConfig::getAppSecret, changeSecret ? secretCryptoService.encrypt(appSecret) : null)
                 .eq(BotConfig::getId, exists.getId())
                 .update();
 

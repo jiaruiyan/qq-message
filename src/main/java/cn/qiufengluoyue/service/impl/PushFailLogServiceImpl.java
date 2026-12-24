@@ -23,6 +23,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.spring.service.impl.ServiceImpl;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -417,5 +418,22 @@ public class PushFailLogServiceImpl extends ServiceImpl<PushFailLogMapper, PushF
         }
         String trimmed = value.trim();
         return trimmed.length() > maxLen ? trimmed.substring(0, maxLen) : trimmed;
+    }
+
+    /**
+     * 每天凌晨 3 点自动清理超过 30 天的历史推送失败日志，防止表无限增长
+     */
+    @Scheduled(cron = "0 0 3 * * ?")
+    public void cleanupExpiredLogs() {
+        try {
+            LocalDateTime cutoff = LocalDateTime.now().minusDays(30);
+            int deleted = baseMapper.delete(Wrappers.lambdaQuery(PushFailLog.class)
+                    .lt(PushFailLog::getCreateTime, cutoff));
+            if (deleted > 0) {
+                log.info("已自动清理 {} 条超过 30 天的推送失败日志", deleted);
+            }
+        } catch (RuntimeException e) {
+            log.warn("自动清理推送失败日志异常: {}", e.getMessage());
+        }
     }
 }

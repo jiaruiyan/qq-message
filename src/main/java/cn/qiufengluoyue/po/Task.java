@@ -108,6 +108,24 @@ cs2:1
     private String notificationList;
 
     /**
+     * 最近一次执行时间
+     */
+    @TableField("last_run_time")
+    private LocalDateTime lastRunTime;
+
+    /**
+     * 最近一次执行状态：SUCCESS / WARN / ERROR
+     */
+    @TableField("last_run_status")
+    private String lastRunStatus;
+
+    /**
+     * 最近一次执行结果说明
+     */
+    @TableField("last_run_msg")
+    private String lastRunMsg;
+
+    /**
      * 创建时间
      */
     @TableField("create_time")

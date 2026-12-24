@@ -17,6 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * 登录认证服务实现
@@ -38,9 +40,14 @@ public class AuthServiceImpl implements AuthService {
      */
     private static final String LOGIN_FAIL_MSG = "账号或密码错误";
 
+    private static final int MAX_LOGIN_FAILURES = 5;
+    private static final long LOCK_MINUTES = 5L;
+
     private final UserService userService;
 
     private final PasswordEncoder passwordEncoder;
+
+    private final Map<String, LoginAttempt> loginAttempts = new ConcurrentHashMap<>();
 
     @Override
     public LoginVO login(LoginRequest request) {
@@ -49,23 +56,55 @@ public class AuthServiceImpl implements AuthService {
             throw new BizException("账号和密码不能为空");
         }
 
+        String account = request.getAccount().trim();
+        checkNotLocked(account);
+
         User user = userService.lambdaQuery()
-                .eq(User::getAccount, request.getAccount())
+                .eq(User::getAccount, account)
                 .one();
 
-        // 账号不存在时同样走一次密码比对耗时，减少时序差异
-        if (user == null) {
+        if (user == null || !passwordEncoder.matches(request.getPassword(), user.getPassword())) {
+            recordLoginFailure(account);
             throw new BizException(LOGIN_FAIL_MSG);
         }
-        if (!passwordEncoder.matches(request.getPassword(), user.getPassword())) {
-            throw new BizException(LOGIN_FAIL_MSG);
+        if (Boolean.FALSE.equals(user.getEnabled())) {
+            throw new BizException("该账号已被禁用，请联系管理员");
         }
+
+        loginAttempts.remove(account);
+        boolean needChangePassword = "admin".equals(account) && "admin".equals(request.getPassword());
 
         // loginId 用数据库主键：后续 StpInterfaceImpl 与 currentUser 都以它为准
         StpUtil.login(user.getId());
         log.info("用户登录成功, userId={}, account={}", user.getId(), user.getAccount());
 
-        return new LoginVO(StpUtil.getTokenName(), StpUtil.getTokenValue(), new LoginUserVO(user));
+        return new LoginVO(StpUtil.getTokenName(), StpUtil.getTokenValue(), new LoginUserVO(user), needChangePassword);
+    }
+
+    private void checkNotLocked(String account) {
+        LoginAttempt attempt = loginAttempts.get(account);
+        if (attempt == null || attempt.lockedUntil == null) {
+            return;
+        }
+        if (LocalDateTime.now().isBefore(attempt.lockedUntil)) {
+            throw new BizException("连续登录失败次数过多，请 " + LOCK_MINUTES + " 分钟后再试");
+        }
+        loginAttempts.remove(account);
+    }
+
+    private void recordLoginFailure(String account) {
+        loginAttempts.compute(account, (key, current) -> {
+            LocalDateTime now = LocalDateTime.now();
+            if (current == null || (current.lockedUntil != null && now.isAfter(current.lockedUntil))) {
+                return new LoginAttempt(1, null);
+            }
+            int count = current.failCount + 1;
+            LocalDateTime lockedUntil = count >= MAX_LOGIN_FAILURES ? now.plusMinutes(LOCK_MINUTES) : null;
+            return new LoginAttempt(count, lockedUntil);
+        });
+    }
+
+    private record LoginAttempt(int failCount, LocalDateTime lockedUntil) {
     }
 
     @Override

@@ -1,5 +1,6 @@
 package cn.qiufengluoyue.service.impl;
 
+import cn.dev33.satoken.stp.StpUtil;
 import cn.qiufengluoyue.common.BizException;
 import cn.qiufengluoyue.dto.MapInfoRequest;
 import cn.qiufengluoyue.mapper.MapInfoMapper;
@@ -85,10 +86,15 @@ public class MapInfoServiceImpl extends ServiceImpl<MapInfoMapper, MapInfo> impl
 
     @Override
     public MapInfoVO create(MapInfoRequest request) {
+        String imageKey = optionalImageKey(request.getImageKey());
+        Integer uploadUserId = StringUtils.hasText(imageKey) && StpUtil.isLogin()
+                ? StpUtil.getLoginIdAsInt()
+                : null;
         MapInfo mapInfo = new MapInfo()
                 .setName(requireText(request.getName(), NAME_MAX_LENGTH, "地图名称"))
                 .setEnglishName(requireText(request.getEnglishName(), ENGLISH_NAME_MAX_LENGTH, "地图英文名称"))
-                .setImageKey(optionalImageKey(request.getImageKey()))
+                .setImageKey(imageKey)
+                .setUploadUserId(uploadUserId)
                 .setGameType(requireGameType(request.getGameType()))
                 .setCreateTime(LocalDateTime.now())
                 .setUpdateTime(LocalDateTime.now());
@@ -111,10 +117,21 @@ public class MapInfoServiceImpl extends ServiceImpl<MapInfoMapper, MapInfo> impl
         String englishName = requireText(request.getEnglishName(), ENGLISH_NAME_MAX_LENGTH, "地图英文名称");
         checkEnglishNameUnique(gameType, englishName, exists.getId());
 
+        String imageKey = optionalImageKey(request.getImageKey());
+        Integer uploadUserId;
+        if (!StringUtils.hasText(imageKey)) {
+            uploadUserId = null;
+        } else if (imageKey.equals(exists.getImageKey()) && exists.getUploadUserId() != null) {
+            uploadUserId = exists.getUploadUserId();
+        } else {
+            uploadUserId = StpUtil.isLogin() ? StpUtil.getLoginIdAsInt() : null;
+        }
+
         lambdaUpdate()
                 .set(MapInfo::getName, requireText(request.getName(), NAME_MAX_LENGTH, "地图名称"))
                 .set(MapInfo::getEnglishName, englishName)
-                .set(MapInfo::getImageKey, optionalImageKey(request.getImageKey()))
+                .set(MapInfo::getImageKey, imageKey)
+                .set(MapInfo::getUploadUserId, uploadUserId)
                 .set(MapInfo::getGameType, gameType)
                 .eq(MapInfo::getId, exists.getId())
                 .update();
@@ -160,7 +177,8 @@ public class MapInfoServiceImpl extends ServiceImpl<MapInfoMapper, MapInfo> impl
     }
 
     private MapInfoVO toVO(MapInfo mapInfo) {
-        return new MapInfoVO(mapInfo, cosStorageService.accessUrlOf(mapInfo.getImageKey()));
+        String imageUrl = cosStorageService.accessUrlOf(mapInfo.getUploadUserId(), mapInfo.getImageKey());
+        return new MapInfoVO(mapInfo, imageUrl);
     }
 
     private String optionalImageKey(String value) {

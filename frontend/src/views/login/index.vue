@@ -46,7 +46,13 @@ async function submit() {
     if (!result) return
 
     tokenStore.setToken(result.tokenValue, result.tokenName)
-    ElMessage.success(`欢迎回来，${result.user.name}`)
+    ElMessage.success(`欢迎回来，${result.user.name || result.user.account}`)
+    if (result.needChangePassword) {
+      ElMessage.warning({
+        message: '当前仍在使用默认初始密码，请尽快点击右上角头像修改密码',
+        duration: 6000,
+      })
+    }
     await router.replace(redirect())
   } finally {
     loading.value = false

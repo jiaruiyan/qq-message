@@ -3,6 +3,7 @@ package cn.qiufengluoyue.bot;
 import cn.qiufengluoyue.common.BizException;
 import cn.qiufengluoyue.mapper.BotConfigMapper;
 import cn.qiufengluoyue.po.BotConfig;
+import cn.qiufengluoyue.service.SecretCryptoService;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -43,6 +44,8 @@ public class QqBotRuntimeManager {
 
     private final QqBotEventBinder eventBinder;
 
+    private final SecretCryptoService secretCryptoService;
+
     private final Map<Integer, QqBotRuntime> runtimes = new ConcurrentHashMap<>();
 
     private final Object lifecycleLock = new Object();
@@ -69,9 +72,12 @@ public class QqBotRuntimeManager {
      * eventBinder 用 @Lazy：它依赖 BotGroupService，而后者又依赖 QqBotApiService，
      * 这个服务反过来要拿本注册表，直接构造注入会成环；延迟到真正绑监听时再取即可
      */
-    public QqBotRuntimeManager(BotConfigMapper botConfigMapper, @Lazy QqBotEventBinder eventBinder) {
+    public QqBotRuntimeManager(BotConfigMapper botConfigMapper,
+                               @Lazy QqBotEventBinder eventBinder,
+                               SecretCryptoService secretCryptoService) {
         this.botConfigMapper = botConfigMapper;
         this.eventBinder = eventBinder;
+        this.secretCryptoService = secretCryptoService;
     }
 
     /**
@@ -116,9 +122,10 @@ public class QqBotRuntimeManager {
      * @param restart true-不管凭证有没有变都重建（页面"刷新凭证"、启动扫描用）；false-凭证没变就复用
      */
     public QqBotRuntime register(BotConfig bot, boolean restart) {
+        String appSecret = secretCryptoService.decrypt(bot.getAppSecret());
         synchronized (lifecycleLock) {
             QqBotRuntime current = runtimes.get(bot.getId());
-            if (current != null && current.sameCredential(bot.getAppId(), bot.getAppSecret())) {
+            if (current != null && current.sameCredential(bot.getAppId(), appSecret)) {
                 current.updateName(bot.getName());
                 if (!restart) {
                     log.debug("机器人 [{}] {} 运行对象复用，状态 {}", bot.getId(), bot.getName(), current.getState().getText());
@@ -133,7 +140,7 @@ public class QqBotRuntimeManager {
                 current.stop();
             }
 
-            QqBotRuntime runtime = new QqBotRuntime(bot.getId(), bot.getName(), bot.getAppId(), bot.getAppSecret());
+            QqBotRuntime runtime = new QqBotRuntime(bot.getId(), bot.getName(), bot.getAppId(), appSecret);
             runtimes.put(bot.getId(), runtime);
             try {
                 runtime.start(eventBinder, wsEnabled, (int) intents, timeoutMs);
@@ -152,9 +159,10 @@ public class QqBotRuntimeManager {
      * 配置新增或保存完之后的同步：凭证没变只改名字，变了就重建
      */
     public QqBotRuntime syncOnSaved(BotConfig bot) {
+        String appSecret = secretCryptoService.decrypt(bot.getAppSecret());
         synchronized (lifecycleLock) {
             QqBotRuntime current = runtimes.get(bot.getId());
-            if (current != null && current.sameCredential(bot.getAppId(), bot.getAppSecret())) {
+            if (current != null && current.sameCredential(bot.getAppId(), appSecret)) {
                 current.updateName(bot.getName());
                 return current;
             }

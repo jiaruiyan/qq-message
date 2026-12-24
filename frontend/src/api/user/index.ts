@@ -1,4 +1,4 @@
-import { get, post } from '@/util/request'
+import { get, post, put } from '@/util/request'
 
 export interface PageResult<T> {
   records: T[]
@@ -15,6 +15,7 @@ export interface UserItem {
   qq: string | null
   phone: string | null
   admin: boolean
+  enabled: boolean
   createTime: string | null
 }
 
@@ -37,4 +38,10 @@ export interface CreateUserPayload {
 export const userApi = {
   page: (params: UserQuery) => get<PageResult<UserItem>>('/user/page', { params }),
   create: (payload: CreateUserPayload) => post<UserItem>('/user', payload),
+  updateStatus: (id: number, enabled: boolean) =>
+    put<void>(`/user/${id}/status`, undefined, { params: { enabled } }),
+  updateRole: (id: number, admin: boolean) =>
+    put<void>(`/user/${id}/role`, undefined, { params: { admin } }),
+  resetPassword: (id: number, newPassword: string) =>
+    put<void>(`/user/${id}/password`, { newPassword }),
 }

@@ -59,11 +59,14 @@ public class CosStorageServiceImpl implements CosStorageService {
 
     private final UserConfigService userConfigService;
 
-    private final Map<String, COSClient> clientCache = new ConcurrentHashMap<>();
+    /**
+     * 按 userId 缓存 COSClient；用户更新密钥时自动销毁旧实例，避免连接池泄漏
+     */
+    private final Map<Integer, CachedCosClient> clientCache = new ConcurrentHashMap<>();
 
     @PreDestroy
     public void shutdown() {
-        clientCache.values().forEach(COSClient::shutdown);
+        clientCache.values().forEach(cached -> cached.client().shutdown());
         clientCache.clear();
     }
 
@@ -81,7 +84,7 @@ public class CosStorageServiceImpl implements CosStorageService {
         String extension = resolveExtension(fileName, mime);
         String key = buildKey(cfg.keyPrefix(), extension);
 
-        COSClient client = getOrCreateClient(cfg);
+        COSClient client = getOrCreateClient(userId, cfg);
         GeneratePresignedUrlRequest request =
                 new GeneratePresignedUrlRequest(cfg.bucket(), key, HttpMethodName.PUT);
         request.setExpiration(new Date(System.currentTimeMillis() + expireSeconds(cfg.uploadExpireSeconds()) * 1000L));
@@ -105,16 +108,32 @@ public class CosStorageServiceImpl implements CosStorageService {
         return formatAccessUrl(baseUrl, key);
     }
 
-    private COSClient getOrCreateClient(EffectiveCosConfig cfg) {
+    private COSClient getOrCreateClient(Integer userId, EffectiveCosConfig cfg) {
+        Integer cacheKey = userId != null ? userId : 0;
         String fingerprint = cfg.region() + "|" + cfg.secretId() + "|" + cfg.secretKey();
-        return clientCache.computeIfAbsent(fingerprint, k -> {
+        CachedCosClient existing = clientCache.get(cacheKey);
+        if (existing != null && existing.fingerprint().equals(fingerprint)) {
+            return existing.client();
+        }
+        CachedCosClient updated = clientCache.compute(cacheKey, (key, current) -> {
+            if (current != null && current.fingerprint().equals(fingerprint)) {
+                return current;
+            }
+            if (current != null) {
+                current.client().shutdown();
+            }
             ClientConfig config = new ClientConfig(new Region(cfg.region()));
-            return new COSClient(new BasicCOSCredentials(cfg.secretId(), cfg.secretKey()), config);
+            COSClient client = new COSClient(new BasicCOSCredentials(cfg.secretId(), cfg.secretKey()), config);
+            return new CachedCosClient(fingerprint, client);
         });
+        return updated.client();
+    }
+
+    private record CachedCosClient(String fingerprint, COSClient client) {
     }
 
     private EffectiveCosConfig resolveForUpload(Integer userId) {
-        UserConfig uc = userConfigService.findByUserId(userId);
+        UserConfig uc = userConfigService.findDecryptedByUserId(userId);
         if (uc == null) {
             return new EffectiveCosConfig(null, DEFAULT_REGION, null, null, null, DEFAULT_KEY_PREFIX, DEFAULT_EXPIRE_SECONDS);
         }

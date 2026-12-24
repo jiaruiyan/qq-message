@@ -546,6 +546,24 @@ onMounted(async () => {
         <el-table-column label="地图" min-width="130" show-overflow-tooltip>
           <template #default="{ row }">{{ listText(row.mapNameList) }}</template>
         </el-table-column>
+        <el-table-column label="最近执行" min-width="150">
+          <template #default="{ row }">
+            <el-tooltip
+              v-if="row.lastRunStatus"
+              :content="`${formatTime(row.lastRunTime)}：${row.lastRunMsg || '-'}`"
+              placement="top"
+            >
+              <el-tag
+                :type="row.lastRunStatus === 'SUCCESS' ? 'success' : row.lastRunStatus === 'WARN' ? 'warning' : 'danger'"
+                size="small"
+                effect="plain"
+              >
+                {{ row.lastRunStatus === 'SUCCESS' ? '正常' : row.lastRunStatus === 'WARN' ? '部分异常' : '异常' }}
+              </el-tag>
+            </el-tooltip>
+            <span v-else>-</span>
+          </template>
+        </el-table-column>
         <el-table-column v-if="isAdmin" label="创建人" width="90">
           <template #default="{ row }">#{{ row.createUserId ?? '-' }}</template>
         </el-table-column>

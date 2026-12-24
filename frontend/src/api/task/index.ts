@@ -61,6 +61,9 @@ export interface TaskItem {
   createUserId: number | null
   /** LocalDateTime 序列化后的 ISO 字符串，如 2026-10-12T17:20:30 */
   createTime: string | null
+  lastRunTime: string | null
+  lastRunStatus: 'SUCCESS' | 'WARN' | 'ERROR' | null
+  lastRunMsg: string | null
 }
 
 /** 与后端 cn.qiufengluoyue.dto.TaskRequest 对应；id 为空表示新增 */

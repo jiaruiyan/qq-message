@@ -1,5 +1,6 @@
 package cn.qiufengluoyue.service.impl;
 
+import cn.dev33.satoken.stp.StpUtil;
 import cn.qiufengluoyue.common.BizException;
 import cn.qiufengluoyue.dto.CreateUserRequest;
 import cn.qiufengluoyue.mapper.UserMapper;
@@ -79,12 +80,67 @@ public class UserServiceImpl extends ServiceImpl<UserMapper, User> implements Us
                 .setQq(trimToNull(request.getQq()))
                 .setPhone(trimToNull(request.getPhone()))
                 .setIsAdmin(Boolean.TRUE.equals(request.getIsAdmin()))
+                .setEnabled(true)
                 .setCreateTime(LocalDateTime.now());
         save(user);
 
         log.info("管理员新建用户成功, userId={}, account={}, isAdmin={}",
                 user.getId(), user.getAccount(), user.getIsAdmin());
         return new UserVO(user);
+    }
+
+    @Override
+    public void updateStatus(Integer userId, boolean enabled, Integer operatorId) {
+        User user = requireUser(userId);
+        if (!enabled && user.getId().equals(operatorId)) {
+            throw new BizException("不能禁用当前登录账号");
+        }
+        lambdaUpdate()
+                .set(User::getEnabled, enabled)
+                .eq(User::getId, userId)
+                .update();
+        if (!enabled) {
+            StpUtil.logout(userId);
+        }
+        log.info("管理员调整用户状态, operatorId={}, targetUserId={}, enabled={}", operatorId, userId, enabled);
+    }
+
+    @Override
+    public void updateRole(Integer userId, boolean admin, Integer operatorId) {
+        User user = requireUser(userId);
+        if (!admin && user.getId().equals(operatorId)) {
+            throw new BizException("不能取消当前登录账号的管理员权限");
+        }
+        lambdaUpdate()
+                .set(User::getIsAdmin, admin)
+                .eq(User::getId, userId)
+                .update();
+        log.info("管理员调整用户角色, operatorId={}, targetUserId={}, admin={}", operatorId, userId, admin);
+    }
+
+    @Override
+    public void resetPassword(Integer userId, String newPassword) {
+        requireUser(userId);
+        if (!StringUtils.hasText(newPassword) || newPassword.length() < MIN_PASSWORD_LENGTH) {
+            throw new BizException("新密码长度不能少于 " + MIN_PASSWORD_LENGTH + " 位");
+        }
+        lambdaUpdate()
+                .set(User::getPassword, passwordEncoder.encode(newPassword))
+                .eq(User::getId, userId)
+                .update();
+        StpUtil.logout(userId);
+        log.info("管理员重置用户密码成功, targetUserId={}", userId);
+    }
+
+    private User requireUser(Integer userId) {
+        if (userId == null) {
+            throw new BizException("缺少用户 id");
+        }
+        User user = getById(userId);
+        if (user == null) {
+            throw new BizException("用户不存在");
+        }
+        return user;
     }
 
     private static String trimToNull(String value) {

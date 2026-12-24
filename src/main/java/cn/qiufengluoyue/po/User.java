@@ -54,6 +54,12 @@ public class User implements Serializable {
     private Boolean isAdmin;
 
     /**
+     * 是否启用：1-启用 0-禁用
+     */
+    @TableField("enabled")
+    private Boolean enabled;
+
+    /**
      * 昵称
      */
     @TableField("name")

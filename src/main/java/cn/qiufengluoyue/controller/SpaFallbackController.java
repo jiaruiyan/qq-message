@@ -12,7 +12,17 @@ import org.springframework.web.bind.annotation.GetMapping;
 @Controller
 public class SpaFallbackController {
 
-    @GetMapping({"/", "/login", "/bot-config", "/map", "/server-group", "/task", "/push-fail-log"})
+    @GetMapping({
+            "/",
+            "/login",
+            "/bot-config",
+            "/map",
+            "/server-group",
+            "/task",
+            "/push-fail-log",
+            "/user-config",
+            "/user"
+    })
     public String index() {
         return "forward:/index.html";
     }

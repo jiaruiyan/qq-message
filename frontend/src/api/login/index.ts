@@ -13,6 +13,7 @@ export interface LoginResult {
   tokenName: string
   tokenValue: string
   user: UserInfo
+  needChangePassword?: boolean
 }
 
 /** 登录页（views/login/index.vue）专用接口 */
