@@ -87,9 +87,9 @@ docker compose logs -f
 
 ### 首次使用流程
 
-1. **配置个人参数（配置设置）**：进入左侧菜单 **「配置设置」**，填写当前账号的 **Steam Web API Key**（API 基地址默认为 `https://api.steampowered.com`，如有需要可改为自建反代或配置 HTTP 代理）及可选的 **腾讯云 COS** 参数。密钥类字段只写不回显，留空保存将保留原值；任务执行时会按任务创建人各自的配置查服与展示图片。
-2. **管理用户（仅管理员）**：管理员可在左侧菜单 **「用户管理」** 中查看用户列表并新建普通用户或管理员账号。
-3. **配置机器人与服务器组**：在 **「机器人配置」** 录入 QQ 开放平台的 `AppId` 与 `AppSecret` 并启用；在 **「服务器组配置」** 维护需要监控的 CS2 服务器 IP。
+1. **配置个人参数（配置设置）**：进入左侧菜单 **「配置设置」**，按需填写当前账号的 **Steam Web API**（API 基地址默认 `https://api.steampowered.com`，支持自建反代与 HTTP 代理）、**UDP A2S_INFO 直连查服**（超时默认 `3000` 毫秒、重试次数默认 `2` 次）及可选的 **腾讯云 COS** 参数。密钥类字段只写不回显，留空保存将保留原值；任务执行时会按任务创建人各自的配置查服与展示图片。
+2. **管理用户（仅管理员）**：管理员可在左侧菜单 **「用户管理」** 中查看用户列表、新建用户、启停账号、切换管理员权限或重置密码。
+3. **配置机器人与服务器组**：在 **「机器人配置」** 录入 QQ 开放平台的 `AppId` 与 `AppSecret` 并启用；在 **「服务器组配置」** 按 `ip:port` 格式维护需要监控的 CS2 服务器地址，并可为每条地址单独指定查询模式（`优先 Steam API → A2S_INFO`、`单 Steam API` 或 `单 A2S_INFO`）。
 4. **维护地图字典与创建任务**：在 **「地图信息」** 录入目标地图（未配置腾讯云 COS 时无法上传图片但不影响保存，推送时不展示图片）；最后在 **「任务」** 中绑定机器人、服务器组/IP、目标地图与推送群即可。
 
 ---
@@ -104,10 +104,13 @@ docker compose logs -f
 | `DB_USERNAME` | 否 | `root` | 数据库用户名 |
 | `DB_PASSWORD` | 否 | 空 | 数据库密码（内置 MySQL 首次初始化时若配置了此值，会同步设为内置 `root` 密码） |
 
-### 2. Steam Web API 与腾讯云 COS 配置（页面「配置设置」中按用户维护）
+### 2. Steam Web API、UDP A2S_INFO 与腾讯云 COS 配置（页面「配置设置」中按用户维护）
 
 > 已迁移至系统页面 **「配置设置」** 中按登录用户独立配置，不再通过环境变量全局配置（密钥类字段只写不回显，留空保存保留原值）：
-> - **Steam Web API**：在 [Steam 官方申请页面](https://steamcommunity.com/dev/apikey) 获取 `Steam API Key`，`API 基地址` 默认为 `https://api.steampowered.com`（支持填入自建反代域名及可选 HTTP 代理）。
+> - **Steam Web API**：在 [Steam 官方申请页面](https://steamcommunity.com/dev/apikey) 获取 `Steam API Key`，`API 基地址` 默认为 `https://api.steampowered.com`（支持填入自建反代域名及可选 HTTP 代理）。若服务器全部使用 `单 A2S_INFO` 模式，可不配置 Steam API Key。
+> - **UDP A2S_INFO 直连查服**：用于 `单 A2S_INFO` 直连或 `优先 Steam API → A2S_INFO` 未命中时的兜底查询，支持按用户设置单次超时时间（默认 `3000` 毫秒）与失败重试次数（默认 `2` 次）。
+> - **为什么配置了高防 / BGP 转发 IP 时 Steam Web API 查不到数据？**
+>   Steam Web API（`GetServerList`）只记录游戏服务器向 Valve Master Server 上报心跳时的**后端源站出网 IP**；当服务器接入高防 IP、BGP 转发或端口转发时，玩家连接使用的是转发入口 IP，与源站上报给 Steam 的出网 IP 不一致，导致按高防 IP 调 Steam Web API 查不到结果。此时只需将该地址设为 **「优先 Steam API → A2S_INFO」** 或 **「单 A2S_INFO」**，系统即可直接向高防 `ip:port` 发送 UDP `A2S_INFO` 查询（需高防节点放行对应端口的 UDP 转发）。
 > - **腾讯云 COS**：可选配置；未配置时在「地图信息」页面无法上传图片，但不影响正常保存地图与定时推送（推送时不展示图片）。
 
 **腾讯云 COS 获取与配置步骤：**
