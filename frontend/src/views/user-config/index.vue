@@ -30,6 +30,8 @@ interface UserConfigForm {
   steamApiTimeoutMs: number | undefined
   steamProxyHost: string
   steamProxyPort: number | undefined
+  a2sTimeoutMs: number | undefined
+  a2sRetryCount: number | undefined
 }
 
 const form = reactive<UserConfigForm>({
@@ -48,6 +50,8 @@ const form = reactive<UserConfigForm>({
   steamApiTimeoutMs: 30000,
   steamProxyHost: '',
   steamProxyPort: undefined,
+  a2sTimeoutMs: 3000,
+  a2sRetryCount: 2,
 })
 
 const rules: FormRules<UserConfigForm> = {
@@ -87,6 +91,30 @@ const rules: FormRules<UserConfigForm> = {
       trigger: 'blur',
     },
   ],
+  a2sTimeoutMs: [
+    {
+      validator: (_rule, value: number | undefined, callback) => {
+        if (value !== undefined && value !== null && (value < 500 || value > 30000)) {
+          callback(new Error('A2S_INFO 查询超时需在 500 ~ 30000 毫秒之间'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur',
+    },
+  ],
+  a2sRetryCount: [
+    {
+      validator: (_rule, value: number | undefined, callback) => {
+        if (value !== undefined && value !== null && (value < 0 || value > 10)) {
+          callback(new Error('A2S_INFO 重试次数需在 0 ~ 10 次之间'))
+          return
+        }
+        callback()
+      },
+      trigger: 'blur',
+    },
+  ],
 }
 
 function applyConfig(data: UserConfigInfo) {
@@ -106,6 +134,8 @@ function applyConfig(data: UserConfigInfo) {
   form.steamApiTimeoutMs = data.steamApiTimeoutMs ?? 30000
   form.steamProxyHost = data.steamProxyHost ?? ''
   form.steamProxyPort = data.steamProxyPort ?? undefined
+  form.a2sTimeoutMs = data.a2sTimeoutMs ?? 3000
+  form.a2sRetryCount = data.a2sRetryCount ?? 2
 
   secretStatus.cosSecretIdSet = data.cosSecretIdSet
   secretStatus.cosSecretKeySet = data.cosSecretKeySet
@@ -142,6 +172,8 @@ async function submit() {
       steamApiTimeoutMs: form.steamApiTimeoutMs ?? null,
       steamProxyHost: form.steamProxyHost || null,
       steamProxyPort: form.steamProxyPort ?? null,
+      a2sTimeoutMs: form.a2sTimeoutMs ?? null,
+      a2sRetryCount: form.a2sRetryCount ?? null,
     })
     .catch(() => null)
   saving.value = false
@@ -434,6 +466,49 @@ onMounted(() => {
             :max="65535"
             controls-position="right"
             placeholder="例如：7890"
+          />
+        </el-form-item>
+
+        <el-divider content-position="left">UDP A2S_INFO 直连查服配置</el-divider>
+
+        <el-form-item prop="a2sTimeoutMs">
+          <template #label>
+            <span class="label-with-tip">
+              <span>A2S 超时（毫秒）</span>
+              <el-tooltip
+                content="单次 UDP A2S_INFO 查服等待响应的超时时间，取值范围 500 ~ 30000 毫秒，默认 3000 毫秒（3 秒）。"
+                placement="top"
+              >
+                <el-icon class="tip-icon"><QuestionFilled /></el-icon>
+              </el-tooltip>
+            </span>
+          </template>
+          <el-input-number
+            v-model="form.a2sTimeoutMs"
+            :min="500"
+            :max="30000"
+            :step="500"
+            controls-position="right"
+          />
+        </el-form-item>
+
+        <el-form-item prop="a2sRetryCount">
+          <template #label>
+            <span class="label-with-tip">
+              <span>A2S 重试次数</span>
+              <el-tooltip
+                content="UDP A2S_INFO 查询超时或报文异常时的失败重试次数（不含首次请求），取值范围 0 ~ 10 次，默认 2 次。"
+                placement="top"
+              >
+                <el-icon class="tip-icon"><QuestionFilled /></el-icon>
+              </el-tooltip>
+            </span>
+          </template>
+          <el-input-number
+            v-model="form.a2sRetryCount"
+            :min="0"
+            :max="10"
+            controls-position="right"
           />
         </el-form-item>
       </el-form>

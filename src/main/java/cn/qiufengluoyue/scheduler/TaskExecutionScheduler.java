@@ -463,7 +463,7 @@ public class TaskExecutionScheduler {
                                 } else {
                                     log.info("Steam Web API 未返回 {}，降级执行 UDP A2S_INFO 查询", addr);
                                 }
-                                SteamServerQueryClient.QueryResult res = serverQueryClient.queryByUdp(addr);
+                                SteamServerQueryClient.QueryResult res = serverQueryClient.queryByUdp(userId, addr);
                                 udpResults.put(key, res != null
                                         ? res
                                         : new SteamServerQueryClient.QueryResult(List.of(), "未查到在线服务器（" + addr + "）"));

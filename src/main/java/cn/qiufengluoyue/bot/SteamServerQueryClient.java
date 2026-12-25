@@ -48,6 +48,7 @@ public class SteamServerQueryClient {
     private static final String DEFAULT_STEAM_BASE_URL = "https://api.steampowered.com";
     private static final int DEFAULT_STEAM_TIMEOUT_MS = 30000;
     private static final int DEFAULT_UDP_TIMEOUT_MS = 3000;
+    private static final int DEFAULT_UDP_RETRY_COUNT = 2;
     private static final int UDP_BUFFER_SIZE = 4096;
     private static final int MAX_UDP_CHALLENGE_RETRIES = 2;
 
@@ -175,10 +176,25 @@ public class SteamServerQueryClient {
      * </p>
      */
     public QueryResult queryByUdp(String serverAddr) {
-        return queryByUdp(serverAddr, DEFAULT_UDP_TIMEOUT_MS);
+        return queryByUdp(serverAddr, DEFAULT_UDP_TIMEOUT_MS, DEFAULT_UDP_RETRY_COUNT);
+    }
+
+    public QueryResult queryByUdp(Integer userId, String serverAddr) {
+        UserConfig uc = userConfigService.findByUserId(userId);
+        int timeoutMs = (uc != null && uc.getA2sTimeoutMs() != null)
+                ? uc.getA2sTimeoutMs()
+                : DEFAULT_UDP_TIMEOUT_MS;
+        int retryCount = (uc != null && uc.getA2sRetryCount() != null)
+                ? uc.getA2sRetryCount()
+                : DEFAULT_UDP_RETRY_COUNT;
+        return queryByUdp(serverAddr, timeoutMs, retryCount);
     }
 
     public QueryResult queryByUdp(String serverAddr, int timeoutMs) {
+        return queryByUdp(serverAddr, timeoutMs, DEFAULT_UDP_RETRY_COUNT);
+    }
+
+    public QueryResult queryByUdp(String serverAddr, int timeoutMs, int retryCount) {
         ServerAddrUtil.HostPort hp = ServerAddrUtil.parseIpPortOrNull(serverAddr);
         if (hp == null) {
             return new QueryResult(Collections.emptyList(),
@@ -186,71 +202,82 @@ public class SteamServerQueryClient {
         }
         String normalizedAddr = hp.addr();
         int effectiveTimeout = Math.max(timeoutMs, 500);
-        long startNanos = System.nanoTime();
-        int retries = 0;
-        long challengeCostMs = 0L;
+        int maxRetries = Math.max(retryCount, 0);
+        int totalAttempts = 1 + maxRetries;
 
-        try (DatagramSocket socket = new DatagramSocket()) {
-            socket.setSoTimeout(effectiveTimeout);
-            InetSocketAddress target = new InetSocketAddress(hp.ip(), hp.port());
-            if (target.isUnresolved()) {
-                return new QueryResult(Collections.emptyList(), "无法解析服务器地址（" + normalizedAddr + "）");
-            }
+        QueryResult lastFailure = null;
+        for (int attempt = 1; attempt <= totalAttempts; attempt++) {
+            long startNanos = System.nanoTime();
+            int challengeRetries = 0;
+            long challengeCostMs = 0L;
 
-            byte[] recvBuf = new byte[UDP_BUFFER_SIZE];
-            DatagramPacket sendPacket = new DatagramPacket(A2S_INFO_REQUEST, A2S_INFO_REQUEST.length, target);
-            socket.send(sendPacket);
-
-            DatagramPacket recvPacket = new DatagramPacket(recvBuf, recvBuf.length);
-            socket.receive(recvPacket);
-
-            while (retries < MAX_UDP_CHALLENGE_RETRIES
-                    && recvPacket.getLength() >= 9
-                    && isSinglePacketHeader(recvBuf)
-                    && recvBuf[4] == 0x41) {
-                if (retries == 0) {
-                    challengeCostMs = elapsedMillis(startNanos);
+            try (DatagramSocket socket = new DatagramSocket()) {
+                socket.setSoTimeout(effectiveTimeout);
+                InetSocketAddress target = new InetSocketAddress(hp.ip(), hp.port());
+                if (target.isUnresolved()) {
+                    return new QueryResult(Collections.emptyList(), "无法解析服务器地址（" + normalizedAddr + "）");
                 }
-                byte[] challengeReq = Arrays.copyOf(A2S_INFO_REQUEST, A2S_INFO_REQUEST.length + 4);
-                System.arraycopy(recvBuf, 5, challengeReq, A2S_INFO_REQUEST.length, 4);
-                socket.send(new DatagramPacket(challengeReq, challengeReq.length, target));
-                recvPacket.setLength(recvBuf.length);
+
+                byte[] recvBuf = new byte[UDP_BUFFER_SIZE];
+                DatagramPacket sendPacket = new DatagramPacket(A2S_INFO_REQUEST, A2S_INFO_REQUEST.length, target);
+                socket.send(sendPacket);
+
+                DatagramPacket recvPacket = new DatagramPacket(recvBuf, recvBuf.length);
                 socket.receive(recvPacket);
-                retries++;
-                challengeCostMs = elapsedMillis(startNanos) - challengeCostMs > 0 && retries > 1
-                        ? elapsedMillis(startNanos)
-                        : challengeCostMs;
-            }
 
-            long totalCostMs = elapsedMillis(startNanos);
-            int len = recvPacket.getLength();
-            if (len < 6 || !isSinglePacketHeader(recvBuf)) {
-                log.warn("UDP A2S 返回异常报文头, addr={}, len={}, challengeRetries={}, costMs={}",
-                        normalizedAddr, len, retries, totalCostMs);
-                return new QueryResult(Collections.emptyList(), "UDP 响应报文格式无效（" + normalizedAddr + "）");
-            }
+                while (challengeRetries < MAX_UDP_CHALLENGE_RETRIES
+                        && recvPacket.getLength() >= 9
+                        && isSinglePacketHeader(recvBuf)
+                        && recvBuf[4] == 0x41) {
+                    if (challengeRetries == 0) {
+                        challengeCostMs = elapsedMillis(startNanos);
+                    }
+                    byte[] challengeReq = Arrays.copyOf(A2S_INFO_REQUEST, A2S_INFO_REQUEST.length + 4);
+                    System.arraycopy(recvBuf, 5, challengeReq, A2S_INFO_REQUEST.length, 4);
+                    socket.send(new DatagramPacket(challengeReq, challengeReq.length, target));
+                    recvPacket.setLength(recvBuf.length);
+                    socket.receive(recvPacket);
+                    challengeRetries++;
+                    challengeCostMs = elapsedMillis(startNanos) - challengeCostMs > 0 && challengeRetries > 1
+                            ? elapsedMillis(startNanos)
+                            : challengeCostMs;
+                }
 
-            ParsedA2sDetail detail = parseA2sInfoPayload(normalizedAddr, recvBuf, len);
-            if (detail == null) {
-                log.warn("UDP A2S 报文解析失败, addr={}, type=0x{}, challengeRetries={}, costMs={}",
-                        normalizedAddr, String.format("%02X", recvBuf[4]), retries, totalCostMs);
-                return new QueryResult(Collections.emptyList(), "UDP 响应报文解析失败（" + normalizedAddr + "）");
-            }
+                long totalCostMs = elapsedMillis(startNanos);
+                int len = recvPacket.getLength();
+                if (len < 6 || !isSinglePacketHeader(recvBuf)) {
+                    log.warn("UDP A2S 返回异常报文头, addr={}, attempt={}/{}, len={}, challengeRetries={}, costMs={}",
+                            normalizedAddr, attempt, totalAttempts, len, challengeRetries, totalCostMs);
+                    lastFailure = new QueryResult(Collections.emptyList(), "UDP 响应报文格式无效（" + normalizedAddr + "）");
+                    continue;
+                }
 
-            ServerInfo parsed = detail.serverInfo();
-            log.info("UDP A2S 查询成功, addr={}, name={}, map={}, players={}/{}(bots={}), protocol={}, version={}, challengeRetries={}, challengeCostMs={}, totalCostMs={}",
-                    normalizedAddr, parsed.serverName(), parsed.mapName(),
-                    parsed.players(), parsed.maxPlayers(), detail.bots(),
-                    detail.protocol(), detail.version(),
-                    retries, challengeCostMs, totalCostMs);
-            return new QueryResult(List.of(parsed), null);
-        } catch (IOException e) {
-            long costMs = elapsedMillis(startNanos);
-            log.warn("UDP A2S 查询失败, addr={}, challengeRetries={}, costMs={}, reason={}",
-                    normalizedAddr, retries, costMs, e.getMessage());
-            return new QueryResult(Collections.emptyList(),
-                    "未查到在线服务器（" + normalizedAddr + "，UDP 查询失败：" + e.getMessage() + "）");
+                ParsedA2sDetail detail = parseA2sInfoPayload(normalizedAddr, recvBuf, len);
+                if (detail == null) {
+                    log.warn("UDP A2S 报文解析失败, addr={}, attempt={}/{}, type=0x{}, challengeRetries={}, costMs={}",
+                            normalizedAddr, attempt, totalAttempts, String.format("%02X", recvBuf[4]), challengeRetries, totalCostMs);
+                    lastFailure = new QueryResult(Collections.emptyList(), "UDP 响应报文解析失败（" + normalizedAddr + "）");
+                    continue;
+                }
+
+                ServerInfo parsed = detail.serverInfo();
+                log.info("UDP A2S 查询成功, addr={}, attempt={}/{}, name={}, map={}, players={}/{}(bots={}), protocol={}, version={}, challengeRetries={}, challengeCostMs={}, totalCostMs={}",
+                        normalizedAddr, attempt, totalAttempts, parsed.serverName(), parsed.mapName(),
+                        parsed.players(), parsed.maxPlayers(), detail.bots(),
+                        detail.protocol(), detail.version(),
+                        challengeRetries, challengeCostMs, totalCostMs);
+                return new QueryResult(List.of(parsed), null);
+            } catch (IOException e) {
+                long costMs = elapsedMillis(startNanos);
+                log.warn("UDP A2S 查询失败, addr={}, attempt={}/{}, challengeRetries={}, costMs={}, reason={}",
+                        normalizedAddr, attempt, totalAttempts, challengeRetries, costMs, e.getMessage());
+                lastFailure = new QueryResult(Collections.emptyList(),
+                        "未查到在线服务器（" + normalizedAddr + "，UDP 查询失败：" + e.getMessage() + "）");
+            }
         }
+        return lastFailure != null
+                ? lastFailure
+                : new QueryResult(Collections.emptyList(), "未查到在线服务器（" + normalizedAddr + "）");
     }
 
     private static long elapsedMillis(long startNanos) {

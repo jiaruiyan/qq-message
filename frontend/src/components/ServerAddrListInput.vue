@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, inject, ref, watch } from 'vue'
+import { formItemContextKey } from 'element-plus'
 import { Delete, Plus } from '@element-plus/icons-vue'
 import {
+  isValidIpPort,
   normalizeQueryMode,
   SERVER_QUERY_MODE_OPTIONS,
   type ServerQueryMode,
@@ -27,6 +29,9 @@ const props = withDefaults(defineProps<Props>(), {
 })
 
 const emit = defineEmits<{ 'update:modelValue': [ServerTargetItem[]] }>()
+
+const formItem = inject(formItemContextKey, undefined)
+const isFormItemError = computed(() => formItem?.validateState === 'error')
 
 interface Row {
   key: number
@@ -99,6 +104,23 @@ function addRow() {
   rows.value = [...rows.value, { key: ++seed, addr: '', queryMode: 'STEAM_THEN_A2S' }]
   sync()
 }
+
+const hasAnySyntaxError = computed(() =>
+  rows.value.some((row) => {
+    const trimmed = row.addr.trim()
+    return trimmed.length > 0 && !isValidIpPort(trimmed)
+  }),
+)
+
+function isRowInvalid(row: Row): boolean {
+  if (!isFormItemError.value) return false
+  const trimmed = row.addr.trim()
+  if (trimmed.length > 0) {
+    return !isValidIpPort(trimmed)
+  }
+  // 仅当全部行为空触发"至少填一条"校验失败时，才标红空输入框
+  return !hasAnySyntaxError.value && rows.value.every((r) => !r.addr.trim())
+}
 </script>
 
 <template>
@@ -106,6 +128,7 @@ function addRow() {
     <div v-for="row in rows" :key="row.key" class="addr-list__row">
       <el-input
         class="addr-list__input"
+        :class="{ 'addr-list__input--invalid': isRowInvalid(row) }"
         :model-value="row.addr"
         :placeholder="placeholder"
         :maxlength="itemMaxLength"
@@ -165,6 +188,37 @@ function addRow() {
 .addr-list__mode {
   width: 205px;
   flex-shrink: 0;
+}
+
+/* 屏蔽 el-form-item.is-error 对整组输入框和右侧下拉框的全局标红，仅让校验不通过的那一行标红 */
+.addr-list .addr-list__input :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px var(--el-border-color) inset !important;
+}
+
+.addr-list .addr-list__input :deep(.el-input__wrapper:hover) {
+  box-shadow: 0 0 0 1px var(--el-border-color-hover) inset !important;
+}
+
+.addr-list .addr-list__input :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset !important;
+}
+
+.addr-list .addr-list__input--invalid :deep(.el-input__wrapper),
+.addr-list .addr-list__input--invalid :deep(.el-input__wrapper:hover),
+.addr-list .addr-list__input--invalid :deep(.el-input__wrapper.is-focus) {
+  box-shadow: 0 0 0 1px var(--el-color-danger) inset !important;
+}
+
+.addr-list .addr-list__mode :deep(.el-select__wrapper) {
+  box-shadow: 0 0 0 1px var(--el-border-color) inset !important;
+}
+
+.addr-list .addr-list__mode :deep(.el-select__wrapper:hover) {
+  box-shadow: 0 0 0 1px var(--el-border-color-hover) inset !important;
+}
+
+.addr-list .addr-list__mode :deep(.el-select__wrapper.is-focused) {
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset !important;
 }
 
 .addr-list__foot {

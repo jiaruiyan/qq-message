@@ -39,4 +39,8 @@ public class UserConfigVO {
     private String steamProxyHost;
 
     private Integer steamProxyPort;
+
+    private Integer a2sTimeoutMs;
+
+    private Integer a2sRetryCount;
 }

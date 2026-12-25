@@ -15,6 +15,8 @@ export interface UserConfigInfo {
   steamApiTimeoutMs: number | null
   steamProxyHost: string | null
   steamProxyPort: number | null
+  a2sTimeoutMs: number | null
+  a2sRetryCount: number | null
 }
 
 /** 与后端 cn.qiufengluoyue.dto.UserConfigRequest 对应 */
@@ -34,6 +36,8 @@ export interface UserConfigPayload {
   steamApiTimeoutMs?: number | null
   steamProxyHost?: string | null
   steamProxyPort?: number | null
+  a2sTimeoutMs?: number | null
+  a2sRetryCount?: number | null
 }
 
 export const userConfigApi = {

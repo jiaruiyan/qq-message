@@ -30,6 +30,8 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
     private static final long DEFAULT_COS_UPLOAD_EXPIRE_SECONDS = 600L;
     private static final String DEFAULT_STEAM_BASE_URL = "https://api.steampowered.com";
     private static final int DEFAULT_STEAM_TIMEOUT_MS = 30000;
+    private static final int DEFAULT_A2S_TIMEOUT_MS = 3000;
+    private static final int DEFAULT_A2S_RETRY_COUNT = 2;
 
     private final SecretCryptoService secretCryptoService;
 
@@ -62,6 +64,8 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
         Integer steamApiTimeoutMs = normalizeTimeoutMs(request.getSteamApiTimeoutMs());
         String steamProxyHost = trimToNull(request.getSteamProxyHost());
         Integer steamProxyPort = normalizePort(request.getSteamProxyPort());
+        Integer a2sTimeoutMs = normalizeA2sTimeoutMs(request.getA2sTimeoutMs());
+        Integer a2sRetryCount = normalizeA2sRetryCount(request.getA2sRetryCount());
 
         String cosSecretId = resolveSecret(
                 request.getCosSecretId(),
@@ -91,6 +95,8 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
                     .setSteamApiTimeoutMs(steamApiTimeoutMs)
                     .setSteamProxyHost(steamProxyHost)
                     .setSteamProxyPort(steamProxyPort)
+                    .setA2sTimeoutMs(a2sTimeoutMs)
+                    .setA2sRetryCount(a2sRetryCount)
                     .setCreateTime(now)
                     .setUpdateTime(now);
             save(created);
@@ -110,6 +116,8 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
                 .set(UserConfig::getSteamApiTimeoutMs, steamApiTimeoutMs)
                 .set(UserConfig::getSteamProxyHost, steamProxyHost)
                 .set(UserConfig::getSteamProxyPort, steamProxyPort)
+                .set(UserConfig::getA2sTimeoutMs, a2sTimeoutMs)
+                .set(UserConfig::getA2sRetryCount, a2sRetryCount)
                 .set(UserConfig::getUpdateTime, now)
                 .eq(UserConfig::getId, existing.getId())
                 .update();
@@ -146,6 +154,8 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
                 .setSteamApiTimeoutMs(config.getSteamApiTimeoutMs())
                 .setSteamProxyHost(config.getSteamProxyHost())
                 .setSteamProxyPort(config.getSteamProxyPort())
+                .setA2sTimeoutMs(config.getA2sTimeoutMs())
+                .setA2sRetryCount(config.getA2sRetryCount())
                 .setCreateTime(config.getCreateTime())
                 .setUpdateTime(config.getUpdateTime());
     }
@@ -169,7 +179,9 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
                     .setCosKeyPrefix(DEFAULT_COS_KEY_PREFIX)
                     .setCosUploadExpireSeconds(DEFAULT_COS_UPLOAD_EXPIRE_SECONDS)
                     .setSteamApiBaseUrl(DEFAULT_STEAM_BASE_URL)
-                    .setSteamApiTimeoutMs(DEFAULT_STEAM_TIMEOUT_MS);
+                    .setSteamApiTimeoutMs(DEFAULT_STEAM_TIMEOUT_MS)
+                    .setA2sTimeoutMs(DEFAULT_A2S_TIMEOUT_MS)
+                    .setA2sRetryCount(DEFAULT_A2S_RETRY_COUNT);
         }
         String region = StringUtils.hasText(config.getCosRegion()) ? config.getCosRegion().trim() : DEFAULT_COS_REGION;
         boolean cosConfigured = StringUtils.hasText(config.getCosBucket())
@@ -190,7 +202,9 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
                 .setSteamApiBaseUrl(StringUtils.hasText(config.getSteamApiBaseUrl()) ? config.getSteamApiBaseUrl() : DEFAULT_STEAM_BASE_URL)
                 .setSteamApiTimeoutMs(config.getSteamApiTimeoutMs() != null ? config.getSteamApiTimeoutMs() : DEFAULT_STEAM_TIMEOUT_MS)
                 .setSteamProxyHost(config.getSteamProxyHost())
-                .setSteamProxyPort(config.getSteamProxyPort());
+                .setSteamProxyPort(config.getSteamProxyPort())
+                .setA2sTimeoutMs(config.getA2sTimeoutMs() != null ? config.getA2sTimeoutMs() : DEFAULT_A2S_TIMEOUT_MS)
+                .setA2sRetryCount(config.getA2sRetryCount() != null ? config.getA2sRetryCount() : DEFAULT_A2S_RETRY_COUNT);
     }
 
     private String resolveSecret(String incoming, boolean clear, String existing) {
@@ -242,5 +256,25 @@ public class UserConfigServiceImpl extends ServiceImpl<UserConfigMapper, UserCon
             throw new BizException("代理端口需在 1 ~ 65535 之间");
         }
         return port;
+    }
+
+    private Integer normalizeA2sTimeoutMs(Integer timeoutMs) {
+        if (timeoutMs == null) {
+            return null;
+        }
+        if (timeoutMs < 500 || timeoutMs > 30000) {
+            throw new BizException("A2S_INFO 查询超时需在 500 ~ 30000 毫秒之间");
+        }
+        return timeoutMs;
+    }
+
+    private Integer normalizeA2sRetryCount(Integer retryCount) {
+        if (retryCount == null) {
+            return null;
+        }
+        if (retryCount < 0 || retryCount > 10) {
+            throw new BizException("A2S_INFO 重试次数需在 0 ~ 10 次之间");
+        }
+        return retryCount;
     }
 }

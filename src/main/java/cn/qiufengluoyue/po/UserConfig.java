@@ -71,6 +71,12 @@ public class UserConfig implements Serializable {
     @TableField("steam_proxy_port")
     private Integer steamProxyPort;
 
+    @TableField("a2s_timeout_ms")
+    private Integer a2sTimeoutMs;
+
+    @TableField("a2s_retry_count")
+    private Integer a2sRetryCount;
+
     @TableField("create_time")
     private LocalDateTime createTime;
 
